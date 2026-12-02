@@ -12,10 +12,14 @@ import {
 } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
-import { triggerPushNotification } from "@/lib/push-client";
+import {
+  triggerPushNotification,
+  tryAutoSubscribePush,
+} from "@/lib/push-client";
 import { formatVND } from "@/lib/format";
 import type {
   RoomInfo,
+  MyRoomSummary,
   RoomMember,
   ExpenseItem,
   ExpenseSplit,
@@ -25,6 +29,7 @@ import type {
 
 export interface RoomInitialData {
   room: RoomInfo;
+  myRooms: MyRoomSummary[];
   members: RoomMember[];
   currentMemberId: string;
   expenses: ExpenseItem[];
@@ -36,10 +41,13 @@ interface ActionResult {
 
 interface RoomDataContextValue {
   room: RoomInfo;
+  myRooms: MyRoomSummary[];
   members: RoomMember[];
   activeMembers: RoomMember[];
   currentMember: RoomMember;
   expenses: ExpenseItem[];
+  pushEnabled: boolean;
+  setPushEnabled: (enabled: boolean) => void;
   refreshRoomData: () => Promise<void>;
   optimisticUpdateRoom: (patch: Partial<RoomInfo>) => void;
   optimisticUpdateSplitStatus: (
@@ -76,9 +84,16 @@ export function RoomDataProvider({
 }) {
   const router = useRouter();
   const [room, setRoom] = useState<RoomInfo>(initialData.room);
+  const [myRooms, setMyRooms] = useState<MyRoomSummary[]>(initialData.myRooms);
   const [members, setMembers] = useState<RoomMember[]>(initialData.members);
   const [expenses, setExpenses] = useState<ExpenseItem[]>(initialData.expenses);
+  const [pushEnabled, setPushEnabled] = useState(false);
   const [realtimeRetryKey, setRealtimeRetryKey] = useState(0);
+
+  // Remember last visited room in cookie
+  useEffect(() => {
+    document.cookie = `sotro_last_room_id=${room.id}; path=/; max-age=31536000; samesite=lax`;
+  }, [room.id]);
 
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -96,6 +111,21 @@ export function RoomDataProvider({
       initialData.members.find((m) => m.id === initialData.currentMemberId)!,
     [members, initialData.currentMemberId, initialData.members]
   );
+
+  // Auto-enable Web Push notifications on mount unless user opted out
+  useEffect(() => {
+    let active = true;
+    async function initAutoPush() {
+      const ok = await tryAutoSubscribePush(currentMember.user_id);
+      if (active) {
+        setPushEnabled(ok);
+      }
+    }
+    void initAutoPush();
+    return () => {
+      active = false;
+    };
+  }, [currentMember.user_id]);
 
   const refreshRoomData = useCallback(async () => {
     lastSyncRef.current = Date.now();
@@ -126,7 +156,15 @@ export function RoomDataProvider({
       ]);
 
     if (roomData) {
-      setRoom(roomData as RoomInfo);
+      const updated = roomData as RoomInfo;
+      setRoom(updated);
+      setMyRooms((curr) =>
+        curr.map((r) =>
+          r.id === updated.id
+            ? { ...r, name: updated.name, invite_code: updated.invite_code }
+            : r
+        )
+      );
     }
 
     if (membersData) {
@@ -265,9 +303,19 @@ export function RoomDataProvider({
     };
   }, [refreshRoomData, router]);
 
-  const optimisticUpdateRoom = useCallback((patch: Partial<RoomInfo>) => {
-    setRoom((curr) => ({ ...curr, ...patch }));
-  }, []);
+  const optimisticUpdateRoom = useCallback(
+    (patch: Partial<RoomInfo>) => {
+      setRoom((curr) => ({ ...curr, ...patch }));
+      if (patch.name !== undefined) {
+        setMyRooms((curr) =>
+          curr.map((r) =>
+            r.id === room.id ? { ...r, name: patch.name! } : r
+          )
+        );
+      }
+    },
+    [room.id]
+  );
 
   const optimisticUpdateSplitStatus = useCallback(
     async (
@@ -432,10 +480,13 @@ export function RoomDataProvider({
   const value = useMemo<RoomDataContextValue>(
     () => ({
       room,
+      myRooms,
       members,
       activeMembers,
       currentMember,
       expenses,
+      pushEnabled,
+      setPushEnabled,
       refreshRoomData,
       optimisticUpdateRoom,
       optimisticUpdateSplitStatus,
@@ -444,10 +495,12 @@ export function RoomDataProvider({
     }),
     [
       room,
+      myRooms,
       members,
       activeMembers,
       currentMember,
       expenses,
+      pushEnabled,
       refreshRoomData,
       optimisticUpdateRoom,
       optimisticUpdateSplitStatus,

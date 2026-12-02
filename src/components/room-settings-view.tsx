@@ -2,6 +2,7 @@
 
 import { BankPicker } from "@/components/bank-picker";
 import { useRoomData } from "@/components/room-data-provider";
+import { RoomSwitcherSheet } from "@/components/room-switcher-sheet";
 import { getBankByBin } from "@/lib/banks";
 import { formatVND } from "@/lib/format";
 import { createClient } from "@/lib/supabase/client";
@@ -9,15 +10,18 @@ import {
   getCurrentSubscription,
   isIosBrowserNotStandalone,
   isPushSupported,
+  setPushOptedOut,
   subscribePushNotification,
   unsubscribePushNotification,
 } from "@/lib/push-client";
 import {
   AlertCircle,
   AlertTriangle,
+  ArrowLeftRight,
   Bell,
   Check,
   CheckCircle2,
+  ChevronRight,
   Copy,
   CreditCard,
   DoorOpen,
@@ -39,12 +43,16 @@ export function RoomSettingsView() {
   const router = useRouter();
   const {
     room,
+    myRooms,
     activeMembers,
     currentMember,
     expenses,
+    pushEnabled,
+    setPushEnabled,
     optimisticUpdateRoom,
     optimisticUpdateMember,
   } = useRoomData();
+  const [switcherOpen, setSwitcherOpen] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
 
@@ -81,7 +89,6 @@ export function RoomSettingsView() {
   const [pushSupported, setPushSupported] = useState(true);
   const [iosNeedsInstall, setIosNeedsInstall] = useState(false);
   const [pushDenied, setPushDenied] = useState(false);
-  const [pushEnabled, setPushEnabled] = useState(false);
   const [pushLoading, setPushLoading] = useState(false);
   const [pushTestStatus, setPushTestStatus] = useState<string | null>(null);
   const [pushError, setPushError] = useState<string | null>(null);
@@ -224,9 +231,11 @@ export function RoomSettingsView() {
 
     try {
       if (pushEnabled) {
+        setPushOptedOut(true);
         await unsubscribePushNotification(currentMember.user_id);
         setPushEnabled(false);
       } else {
+        setPushOptedOut(false);
         const res = await subscribePushNotification(currentMember.user_id);
         if (!res.ok) {
           setPushError(res.error || "Không thể bật thông báo.");
@@ -320,7 +329,8 @@ export function RoomSettingsView() {
         return;
       }
 
-      router.push("/onboarding");
+      document.cookie = "sotro_last_room_id=; path=/; max-age=0; samesite=lax";
+      router.push("/");
       router.refresh();
     } catch {
       setLeaveError("Có lỗi kết nối xảy ra.");
@@ -480,82 +490,65 @@ export function RoomSettingsView() {
         </div>
       </section>
 
-      {/* Web Push Direct Notifications Card */}
+      {/* Active Room Members List */}
       <section className="glass-card p-5">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-start gap-2.5">
-            <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-[#007AFF]/12 text-[#007AFF]">
-              <Bell className="h-4.5 w-4.5" />
-            </div>
-            <div>
-              <h2 className="text-sm font-bold text-slate-900">
-                Thông báo trực tiếp
-              </h2>
-              <p className="text-xs text-slate-500">
-                Nhận báo ngay khi có món mới hoặc xác nhận chuyển tiền
-              </p>
-            </div>
-          </div>
+        <h2 className="mb-3 flex items-center gap-1.5 text-sm font-bold text-slate-900">
+          <Users className="h-4 w-4 text-[#007AFF]" />
+          Thành viên trong phòng ({activeMembers.length})
+        </h2>
 
-          <button
-            type="button"
-            role="switch"
-            aria-checked={pushEnabled}
-            disabled={pushLoading || !pushSupported || iosNeedsInstall}
-            onClick={handleTogglePush}
-            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
-              pushEnabled ? "bg-[#007AFF]" : "bg-slate-300"
-            }`}
-          >
-            <span
-              className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition-transform ${
-                pushEnabled ? "translate-x-5" : "translate-x-0.5"
-              }`}
-            />
-          </button>
+        <div className="divide-y divide-slate-100">
+          {activeMembers.map((m) => {
+            const hasBank = Boolean(m.bank_bin && m.bank_account_no);
+            const bank = getBankByBin(m.bank_bin);
+            return (
+              <div
+                key={m.id}
+                className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <p className="truncate text-sm font-semibold text-slate-900">
+                      {m.display_name}
+                      {m.id === currentMember.id ? " (Bạn)" : ""}
+                    </p>
+                    {m.role === "owner" && (
+                      <span className="rounded-md bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#0066D6]">
+                        Trưởng phòng
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    {m.is_away ? (
+                      <span className="font-medium text-orange-500">
+                        Đang vắng
+                        {m.away_until
+                          ? ` (đến ${m.away_until.slice(0, 10)})`
+                          : ""}
+                      </span>
+                    ) : (
+                      <span className="text-emerald-600">Đang ở</span>
+                    )}
+                  </p>
+                </div>
+
+                <div className="shrink-0 text-right">
+                  {hasBank ? (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700">
+                      <CheckCircle2 className="h-3 w-3" />
+                      {bank?.shortName ?? "Đã cài STK"}
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-medium text-slate-500">
+                      <AlertCircle className="h-3 w-3" />
+                      Chưa cài STK
+                    </span>
+                  )}
+                </div>
+              </div>
+            );
+          })}
         </div>
-
-        {iosNeedsInstall && (
-          <div className="mt-3 rounded-2xl border border-sky-200/80 bg-sky-50/90 p-3 text-xs text-sky-900">
-            Trên iPhone, bấm nút <strong>Chia sẻ</strong> →{" "}
-            <strong>&lsquo;Thêm vào Màn hình chính&rsquo;</strong>, sau đó mở{" "}
-            <strong>&lsquo;Sổ trọ&rsquo;</strong> từ màn hình chính để bật thông
-            báo.
-          </div>
-        )}
-
-        {!iosNeedsInstall && pushDenied && (
-          <div className="mt-3 rounded-2xl border border-orange-200/80 bg-orange-50/90 p-3 text-xs text-orange-800">
-            Quyền thông báo đang bị chặn. Vui lòng mở{" "}
-            <strong>Cài đặt trình duyệt / Trang web</strong> và cho phép{" "}
-            <strong>Thông báo</strong> để bật lại.
-          </div>
-        )}
-
-        {!iosNeedsInstall && !pushSupported && (
-          <div className="mt-3 rounded-2xl border border-slate-200 bg-slate-100/80 p-3 text-xs text-slate-600">
-            Trình duyệt hiện tại chưa hỗ trợ Web Push Notification.
-          </div>
-        )}
-
-        {pushError && (
-          <div className="mt-3 rounded-2xl border border-orange-200 bg-orange-50 px-3 py-2 text-xs text-orange-700">
-            {pushError}
-          </div>
-        )}
-
-        {pushEnabled && (
-          <div className="mt-3 flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleSendTestPush}
-              className="flex flex-1 items-center justify-center gap-1.5 rounded-2xl border border-sky-200/80 bg-sky-50/90 px-3.5 py-2.5 text-xs font-semibold text-[#0066D6] transition-all duration-200 hover:bg-sky-100/90 active:scale-[0.97]"
-            >
-              <Send className="h-3.5 w-3.5" />
-              <span>{pushTestStatus || "Gửi thử thông báo ngay"}</span>
-            </button>
-          </div>
-        )}
       </section>
 
       {/* My Profile & Away Mode Form */}
@@ -730,66 +723,105 @@ export function RoomSettingsView() {
         </form>
       </section>
 
-      {/* Active Room Members List */}
+      {/* Web Push Direct Notifications Card */}
       <section className="glass-card p-5">
-        <h2 className="mb-3 flex items-center gap-1.5 text-sm font-bold text-slate-900">
-          <Users className="h-4 w-4 text-[#007AFF]" />
-          Thành viên trong phòng ({activeMembers.length})
-        </h2>
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-[#007AFF]/12 text-[#007AFF]">
+              <Bell className="h-4.5 w-4.5" />
+            </div>
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">
+                Thông báo trực tiếp
+              </h2>
+              <p className="text-xs text-slate-500">
+                Nhận báo ngay khi có món mới hoặc xác nhận chuyển tiền
+              </p>
+            </div>
+          </div>
 
-        <div className="divide-y divide-slate-100">
-          {activeMembers.map((m) => {
-            const hasBank = Boolean(m.bank_bin && m.bank_account_no);
-            const bank = getBankByBin(m.bank_bin);
-            return (
-              <div
-                key={m.id}
-                className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
-              >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <p className="truncate text-sm font-semibold text-slate-900">
-                      {m.display_name}
-                      {m.id === currentMember.id ? " (Bạn)" : ""}
-                    </p>
-                    {m.role === "owner" && (
-                      <span className="rounded-md bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#0066D6]">
-                        Trưởng phòng
-                      </span>
-                    )}
-                  </div>
-                  <p className="mt-0.5 text-xs text-slate-500">
-                    {m.is_away ? (
-                      <span className="font-medium text-orange-500">
-                        Đang vắng
-                        {m.away_until
-                          ? ` (đến ${m.away_until.slice(0, 10)})`
-                          : ""}
-                      </span>
-                    ) : (
-                      <span className="text-emerald-600">Đang ở</span>
-                    )}
-                  </p>
-                </div>
-
-                <div className="shrink-0 text-right">
-                  {hasBank ? (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700">
-                      <CheckCircle2 className="h-3 w-3" />
-                      {bank?.shortName ?? "Đã cài STK"}
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-medium text-slate-500">
-                      <AlertCircle className="h-3 w-3" />
-                      Chưa cài STK
-                    </span>
-                  )}
-                </div>
-              </div>
-            );
-          })}
+          <button
+            type="button"
+            role="switch"
+            aria-checked={pushEnabled}
+            disabled={pushLoading || !pushSupported || iosNeedsInstall}
+            onClick={handleTogglePush}
+            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+              pushEnabled ? "bg-[#007AFF]" : "bg-slate-300"
+            }`}
+          >
+            <span
+              className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition-transform ${
+                pushEnabled ? "translate-x-5" : "translate-x-0.5"
+              }`}
+            />
+          </button>
         </div>
+
+        {iosNeedsInstall && (
+          <div className="mt-3 rounded-2xl border border-sky-200/80 bg-sky-50/90 p-3 text-xs text-sky-900">
+            Trên iPhone, bấm nút <strong>Chia sẻ</strong> →{" "}
+            <strong>&lsquo;Thêm vào Màn hình chính&rsquo;</strong>, sau đó mở{" "}
+            <strong>&lsquo;Sổ trọ&rsquo;</strong> từ màn hình chính để bật thông
+            báo.
+          </div>
+        )}
+
+        {!iosNeedsInstall && pushDenied && (
+          <div className="mt-3 rounded-2xl border border-orange-200/80 bg-orange-50/90 p-3 text-xs text-orange-800">
+            Quyền thông báo đang bị chặn. Vui lòng mở{" "}
+            <strong>Cài đặt trình duyệt / Trang web</strong> và cho phép{" "}
+            <strong>Thông báo</strong> để bật lại.
+          </div>
+        )}
+
+        {!iosNeedsInstall && !pushSupported && (
+          <div className="mt-3 rounded-2xl border border-slate-200 bg-slate-100/80 p-3 text-xs text-slate-600">
+            Trình duyệt hiện tại chưa hỗ trợ Web Push Notification.
+          </div>
+        )}
+
+        {pushError && (
+          <div className="mt-3 rounded-2xl border border-orange-200 bg-orange-50 px-3 py-2 text-xs text-orange-700">
+            {pushError}
+          </div>
+        )}
+
+        {pushEnabled && (
+          <div className="mt-3 flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleSendTestPush}
+              className="flex flex-1 items-center justify-center gap-1.5 rounded-2xl border border-sky-200/80 bg-sky-50/90 px-3.5 py-2.5 text-xs font-semibold text-[#0066D6] transition-all duration-200 hover:bg-sky-100/90 active:scale-[0.97]"
+            >
+              <Send className="h-3.5 w-3.5" />
+              <span>{pushTestStatus || "Gửi thử thông báo ngay"}</span>
+            </button>
+          </div>
+        )}
       </section>
+
+      {/* Multi-Room Switcher Card */}
+      <button
+        type="button"
+        onClick={() => setSwitcherOpen(true)}
+        className="glass-card flex w-full items-center justify-between gap-3 p-4 text-left transition-all duration-200 hover:bg-white/80 active:scale-[0.98]"
+      >
+        <div className="flex items-center gap-3">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-[#007AFF]/12 text-[#007AFF]">
+            <ArrowLeftRight className="h-4.5 w-4.5" />
+          </div>
+          <div>
+            <p className="text-sm font-bold text-slate-900">
+              Chuyển phòng / Tham gia phòng khác
+            </p>
+            <p className="text-xs text-slate-500">
+              Đang ở {myRooms.length} phòng
+            </p>
+          </div>
+        </div>
+        <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
+      </button>
 
       {/* Account Actions: Leave Room + Logout */}
       <div className="space-y-2.5">
@@ -814,6 +846,12 @@ export function RoomSettingsView() {
           Đăng xuất
         </button>
       </div>
+
+      {/* Room Switcher Sheet */}
+      <RoomSwitcherSheet
+        open={switcherOpen}
+        onClose={() => setSwitcherOpen(false)}
+      />
 
       {/* Leave Room Confirmation Modal */}
       {leaveModalOpen && (

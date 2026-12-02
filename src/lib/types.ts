@@ -4,6 +4,14 @@ export interface RoomInfo {
   invite_code: string;
 }
 
+export interface MyRoomSummary {
+  id: string;
+  name: string;
+  invite_code: string;
+  role: string;
+  display_name: string;
+}
+
 export interface RoomMember {
   id: string;
   room_id: string;

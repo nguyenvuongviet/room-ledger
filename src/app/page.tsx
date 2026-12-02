@@ -1,7 +1,8 @@
-import { createClient } from "@/lib/supabase/server";
+import { Suspense } from "react";
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
-import { Suspense } from "react";
+import { createClient } from "@/lib/supabase/server";
 
 async function HomeRedirect() {
   await connection();
@@ -15,20 +16,26 @@ async function HomeRedirect() {
     redirect("/login");
   }
 
-  const { data: membership } = await supabase
+  const { data: memberships } = await supabase
     .from("room_members")
     .select("room_id")
     .eq("user_id", user.id)
     .is("left_at", null)
-    .order("created_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
+    .order("created_at", { ascending: false });
 
-  if (membership?.room_id) {
-    redirect(`/room/${membership.room_id}`);
+  const activeRooms = memberships ?? [];
+  if (activeRooms.length === 0) {
+    redirect("/onboarding");
   }
 
-  redirect("/onboarding");
+  const cookieStore = await cookies();
+  const lastRoomId = cookieStore.get("sotro_last_room_id")?.value;
+
+  if (lastRoomId && activeRooms.some((m) => m.room_id === lastRoomId)) {
+    redirect(`/room/${lastRoomId}`);
+  }
+
+  redirect(`/room/${activeRooms[0].room_id}`);
   return null;
 }
 

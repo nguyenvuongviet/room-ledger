@@ -1,6 +1,7 @@
 "use client";
 
 import { Suspense, useEffect, useState, type FormEvent } from "react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { BankPicker } from "@/components/bank-picker";
@@ -11,6 +12,7 @@ import {
   CreditCard,
   Calendar,
   Loader2,
+  ArrowLeft,
   ArrowRight,
   LogOut,
   ChevronDown,
@@ -44,9 +46,12 @@ function OnboardingContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const invitedCodeParam = searchParams.get("code")?.trim().toUpperCase() ?? "";
+  const tabParam = searchParams.get("tab");
   const [tab, setTab] = useState<OnboardingTab>(
-    invitedCodeParam ? "join" : "create"
+    invitedCodeParam || tabParam === "join" ? "join" : "create"
   );
+
+  const [hasActiveRoom, setHasActiveRoom] = useState(false);
 
   const [displayName, setDisplayName] = useState("");
   const [bankBin, setBankBin] = useState("");
@@ -79,8 +84,43 @@ function OnboardingContent() {
     if (invitedCodeParam) {
       setTab("join");
       setInviteCode(invitedCodeParam.slice(0, 6));
+    } else if (tabParam === "join" || tabParam === "create") {
+      setTab(tabParam);
     }
-  }, [invitedCodeParam]);
+  }, [invitedCodeParam, tabParam]);
+
+  // Check if user already belongs to an active room & pre-fill profile fields
+  useEffect(() => {
+    let active = true;
+    async function loadExistingProfile() {
+      const supabase = createClient();
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      if (!user || !active) return;
+
+      const { data: latestMember } = await supabase
+        .from("room_members")
+        .select("display_name, bank_bin, bank_account_no, bank_account_name")
+        .eq("user_id", user.id)
+        .is("left_at", null)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (!latestMember || !active) return;
+
+      setHasActiveRoom(true);
+      setDisplayName((prev) => prev || latestMember.display_name || "");
+      setBankBin((prev) => prev || latestMember.bank_bin || "");
+      setBankAccountNo((prev) => prev || latestMember.bank_account_no || "");
+      setBankAccountName((prev) => prev || latestMember.bank_account_name || "");
+    }
+    void loadExistingProfile();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   async function handleLogout() {
     const supabase = createClient();
@@ -152,6 +192,7 @@ function OnboardingContent() {
           return;
         }
 
+        document.cookie = `sotro_last_room_id=${roomId}; path=/; max-age=31536000; samesite=lax`;
         router.push(`/room/${roomId}`);
         router.refresh();
       } else {
@@ -186,6 +227,7 @@ function OnboardingContent() {
           return;
         }
 
+        document.cookie = `sotro_last_room_id=${roomId}; path=/; max-age=31536000; samesite=lax`;
         router.push(`/room/${roomId}`);
         router.refresh();
       }
@@ -199,6 +241,18 @@ function OnboardingContent() {
   return (
     <main className="flex min-h-dvh flex-col px-5 py-6">
       {/* Top Bar */}
+      {hasActiveRoom && (
+        <div className="mb-3">
+          <Link
+            href="/"
+            className="liquid-glass-pill inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold text-slate-700 transition-all hover:bg-white active:scale-[0.97]"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span>Quay lại phòng hiện tại</span>
+          </Link>
+        </div>
+      )}
+
       <div className="mb-6 flex items-center justify-between">
         <div>
           <span className="liquid-glass-pill inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold text-[#007AFF]">

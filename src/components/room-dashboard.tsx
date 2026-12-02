@@ -4,9 +4,17 @@ import { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { useRoomData } from "@/components/room-data-provider";
+import {
+  isIosBrowserNotStandalone,
+  isPushOptedOut,
+  isPushSupported,
+  setPushOptedOut,
+  subscribePushNotification,
+} from "@/lib/push-client";
 import { formatVND, formatShortDateTime } from "@/lib/format";
 import { ExpenseSheet } from "@/components/expense-sheet";
 import { PaymentSheet } from "@/components/payment-sheet";
+import { RoomSwitcherSheet } from "@/components/room-switcher-sheet";
 import type {
   RoomMember,
   ExpenseItem,
@@ -27,6 +35,8 @@ import {
   CheckCircle2,
   RotateCcw,
   BarChart3,
+  Bell,
+  ChevronDown,
 } from "lucide-react";
 
 function formatPaymentMethod(method: PaymentMethod | null): string {
@@ -73,13 +83,19 @@ function formatAuditAction(action: string): string {
 export function RoomDashboard() {
   const {
     room,
+    myRooms,
     members,
     currentMember,
     expenses,
+    pushEnabled,
+    setPushEnabled,
     optimisticUpdateSplitStatus,
     optimisticDeleteExpense,
   } = useRoomData();
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [showPushPrompt, setShowPushPrompt] = useState(false);
+  const [enablingPush, setEnablingPush] = useState(false);
   const [selectedExpense, setSelectedExpense] = useState<ExpenseItem | null>(
     null
   );
@@ -98,7 +114,19 @@ export function RoomDashboard() {
   useEffect(() => {
     const now = new Date();
     setCurrentMonthLabel(`Tháng ${now.getMonth() + 1}/${now.getFullYear()}`);
-  }, []);
+    if (
+      isPushSupported() &&
+      !isIosBrowserNotStandalone() &&
+      !isPushOptedOut() &&
+      !pushEnabled &&
+      "Notification" in window &&
+      Notification.permission === "default"
+    ) {
+      setShowPushPrompt(true);
+    } else {
+      setShowPushPrompt(false);
+    }
+  }, [pushEnabled]);
 
   const memberMap = useMemo(() => {
     const map = new Map<string, RoomMember>();
@@ -209,11 +237,23 @@ export function RoomDashboard() {
   return (
     <div className="px-4 pt-5 pb-4">
       {/* Header */}
-      <header className="mb-4 flex items-center justify-between">
-        <div>
-          <h1 className="text-lg font-bold tracking-tight text-slate-900">
-            {room.name}
-          </h1>
+      <header className="mb-4 flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <button
+            type="button"
+            onClick={() => setSwitcherOpen(true)}
+            className="group inline-flex max-w-full items-center gap-1.5 rounded-xl py-0.5 text-left transition-all duration-150 active:scale-[0.97]"
+          >
+            <h1 className="truncate text-lg font-bold tracking-tight text-slate-900">
+              {room.name}
+            </h1>
+            {myRooms.length > 1 && (
+              <span className="shrink-0 rounded-full bg-[#007AFF]/12 px-1.5 py-0.5 text-[10px] font-bold text-[#007AFF] tabular-nums">
+                {myRooms.length}
+              </span>
+            )}
+            <ChevronDown className="h-4 w-4 shrink-0 text-slate-500 transition-transform group-hover:text-[#007AFF]" />
+          </button>
           <p className="text-xs text-slate-500">
             {members.filter((m) => !m.left_at).length} thành viên • Sổ chợ trực tuyến
           </p>
@@ -228,6 +268,52 @@ export function RoomDashboard() {
           </Link>
         )}
       </header>
+
+      {/* 1-Tap Push Prompt (shown only when browser requires gesture, e.g. iOS PWA) */}
+      {showPushPrompt && (
+        <div className="glass-card mb-4 flex items-center justify-between gap-3 border-sky-200/80 bg-sky-50/75 px-4 py-3">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#007AFF]/15 text-[#007AFF]">
+              <Bell className="h-4 w-4" />
+            </div>
+            <p className="text-xs font-medium text-slate-700">
+              Bật thông báo để nhận báo ngay khi có khoản chi mới
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              disabled={enablingPush}
+              onClick={async () => {
+                setEnablingPush(true);
+                setPushOptedOut(false);
+                const res = await subscribePushNotification(
+                  currentMember.user_id
+                );
+                setEnablingPush(false);
+                if (res.ok) {
+                  setPushEnabled(true);
+                  setShowPushPrompt(false);
+                }
+              }}
+              className="rounded-xl bg-[#007AFF] px-3 py-1.5 text-xs font-semibold text-white shadow-xs active:scale-[0.97] disabled:opacity-60"
+            >
+              {enablingPush ? "..." : "Bật ngay"}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPushOptedOut(true);
+                setShowPushPrompt(false);
+              }}
+              aria-label="Đóng"
+              className="rounded-lg p-1 text-slate-400 hover:text-slate-700"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* iOS Liquid Glass Balance Banner */}
       <section
@@ -500,6 +586,12 @@ export function RoomDashboard() {
           <span>Thêm chi tiêu</span>
         </button>
       </div>
+
+      {/* Room Switcher Sheet */}
+      <RoomSwitcherSheet
+        open={switcherOpen}
+        onClose={() => setSwitcherOpen(false)}
+      />
 
       {/* 3-Second Expense Bottom Sheet */}
       <ExpenseSheet

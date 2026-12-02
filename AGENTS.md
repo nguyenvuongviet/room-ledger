@@ -29,34 +29,32 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 ---
 
 ## 2. Hạ tầng Vercel, Singapore (`sin1`) & Keep-Alive Supabase
-- **`vercel.json`:**
-  - Đặt `"regions": ["sin1"]` (Singapore, gần Việt Nam và Supabase).
-  - Cron hàng ngày `"schedule": "0 2 * * *"` (9h sáng giờ VN) gọi `GET /api/keep-alive` (tương thích Vercel Hobby).
-- **`src/app/api/keep-alive/route.ts`:**
-  - Gọi `await connection()` và trả header `Cache-Control: no-store` để không bao giờ bị cache.
-  - Nếu có `CRON_SECRET`, kiểm tra `Authorization: Bearer ${CRON_SECRET}` (`401` nếu sai); nếu chưa cài vẫn cho chạy bình thường.
-  - Dùng `@supabase/supabase-js` thực hiện truy vấn rỗng nhẹ `supabase.from('rooms').select('id', { count: 'exact', head: true })` giữ Supabase Free không bị pause sau 7 ngày.
+- **`vercel.json`:** Đặt `"regions": ["sin1"]` và cron `"0 2 * * *"` gọi `GET /api/keep-alive`.
+- **`src/app/api/keep-alive/route.ts`:** Gọi `await connection()`, trả `Cache-Control: no-store`, kiểm tra `CRON_SECRET` nếu có, truy vấn nhẹ `rooms` giữ Supabase Free không bị pause sau 7 ngày.
 
 ---
 
 ## 3. Cấu hình Safe-Area iOS & Liquid Glass (`globals.css`, `layout.tsx`, `manifest.ts`)
-- **Tràn viền Dynamic Island không vệt mờ:**
-  - `src/app/layout.tsx`: `viewportFit: "cover"`, `themeColor: "#dde8f8"` (khớp đúng mép trên nền mesh), `appleWebApp.statusBarStyle: "default"` (giữ chữ giờ/pin/sóng màu tối rõ nét).
-  - `src/app/manifest.ts`: `background_color: "#dde8f8"`, `theme_color: "#dde8f8"`.
-  - `src/app/globals.css`: `html, body` cùng nền `#dde8f8`; `.app-backdrop` đặt `position: fixed; inset: 0; width: 100%; height: 100dvh; z-index: -1; pointer-events: none;` phủ kín từ `top: 0` qua Dynamic Island.
-  - `src/app/room/[roomId]/layout.tsx`: chỉ áp dụng `pt-[env(safe-area-inset-top)]` và `pb-32` cho thẻ `<main>` chứa nội dung, không đẩy lớp nền xuống.
+- **Tràn viền Dynamic Island không vệt mờ:** `viewportFit: "cover"`, `themeColor: "#dde8f8"`, `appleWebApp.statusBarStyle: "default"`, `.app-backdrop` fixed `inset: 0; height: 100dvh; z-index: -1`, chỉ áp dụng `pt-[env(safe-area-inset-top)]` và `pb-32` cho `<main>`.
 - **Vật liệu Liquid Glass:** `.glass-card`, `.glass-input`, `.glass-dock` (`z-40`, 4 tab `h-13.5 rounded-[22px]`), `.liquid-glass-sheet` (`z-50 bg-slate-900/35 backdrop-blur-md`). Primary `#007AFF`, Positive `#10B981`, Pending/Debt `#F97316`, MoMo `#D82D8B`, số tiền `tabular-nums font-bold tracking-tight`.
 
 ---
 
-## 4. Kiến trúc hiệu năng: `RoomDataProvider`, Realtime 2 chiều & Optimistic UI
-- **Tải song song 1 lần tại `src/app/room/[roomId]/layout.tsx`:** `getUser()` 1 lần + `Promise.all` (`rooms`, `room_members`, `expenses` + `expense_splits`). Bọc trong `<RoomDataProvider key={roomId} initialData={...}>`.
-- **1 kênh Realtime duy nhất (`room-realtime-${roomId}`):** 4 listener (`expenses`, `expense_splits` **không filter `room_id`**, `room_members`, `rooms`), debounce ~150ms, reconnect/retry 2s, auto-sync `visibilitychange`/`focus`/`online` (throttle 1s), và lắng nghe `PUSH_NAVIGATE` từ `public/sw.js`.
-- **Optimistic UI:** `optimisticUpdateRoom`, `optimisticUpdateSplitStatus`, `optimisticUpdateMember`, `optimisticDeleteExpense`, `refreshRoomData` (không dùng `router.refresh()`).
+## 4. Kiến trúc hiệu năng & Đa phòng (`Multi-Room Switcher`)
+- **Tải song song 1 lần tại `src/app/room/[roomId]/layout.tsx`:** `getUser()` + `Promise.all` tải `rooms`, `room_members`, `expenses` + `expense_splits`, và `myRooms` (tất cả phòng đang hoạt động `left_at IS NULL` của user). Bọc trong `<RoomDataProvider key={roomId} initialData={...}>`.
+- **1 kênh Realtime duy nhất (`room-realtime-${roomId}`):** 4 listener (`expenses`, `expense_splits` không filter `room_id`, `room_members`, `rooms`), debounce ~150ms, reconnect/retry 2s, auto-sync `visibilitychange`/`focus`/`online`, và `PUSH_NAVIGATE` từ `public/sw.js`.
+- **Optimistic UI:** `optimisticUpdateRoom` (đồng bộ cả `room` lẫn `myRooms`), `optimisticUpdateSplitStatus`, `optimisticUpdateMember`, `optimisticDeleteExpense`, `refreshRoomData`.
+- **Ghi nhớ phòng gần nhất (`sotro_last_room_id`):**
+  - `RoomDataProvider` lưu cookie `sotro_last_room_id=${room.id}` (`max-age=31536000`).
+  - `src/app/page.tsx` đọc `sotro_last_room_id` qua `await cookies()`: nếu khớp phòng đang hoạt động thì vào phòng đó, ngược lại vào `activeRooms[0]` hoặc `/onboarding`.
+- **Chuyển phòng nhanh (`src/components/room-switcher-sheet.tsx`):**
+  - Mở từ nút Tên phòng (`Phòng 302 ▾`) ở Header Sổ chợ và thẻ **"Chuyển phòng / Tham gia phòng khác"** ở tab Phòng.
+  - Hiển thị danh sách `myRooms` + 2 nút **"Tạo phòng mới"** (`/onboarding?tab=create`) và **"Vào phòng bằng mã"** (`/onboarding?tab=join`).
+- **Onboarding đa phòng (`src/app/onboarding/page.tsx`):** Hỗ trợ `?tab=create|join` và `?code=...`; nếu user đã có phòng đang hoạt động thì hiện nút **"Quay lại phòng hiện tại"** (`/`), tự động điền sẵn `display_name` & thông tin ngân hàng từ hồ sơ `room_members` gần nhất, và cập nhật cookie `sotro_last_room_id` khi tạo/vào phòng mới.
+- **Rời phòng (`leave_room`):** Xóa cookie `sotro_last_room_id` (`max-age=0`) và chuyển về `/` để tự điều hướng sang phòng còn lại hoặc `/onboarding`.
 
 ---
 
 ## 5. Web Push Notification, Auth (`/join/[code]`) & Schema Supabase
 - **Deep-Link 3 sự kiện:** Thêm chi tiêu → `/room/[roomId]`; Báo đã trả (`claim`) → `/room/[roomId]/settle?tab=receive`; Xác nhận đã nhận (`confirm`) → `/room/[roomId]/settle?tab=done`.
-- **Cài đặt Phòng (`src/components/room-settings-view.tsx`):** Đổi tên phòng inline (`Pencil` + `optimisticUpdateRoom`), đổi tên hiển thị trong phòng, bật/tắt thông báo đẩy, chia sẻ link `/join/[code]`, chế độ tạm vắng, và rời phòng (`leave_room`).
 - **Bảng & RPCs:** `rooms`, `room_members` (`left_at`), `settlement_cycles`, `expenses` (`deleted_at`), `expense_splits` (`status`, `payment_method`, `paid_at`, `confirmed_at`), `expense_audit_logs`, `push_subscriptions`; RPCs `create_room_with_owner`, `join_room_by_code`, `create_expense_with_splits`, `update_split_payment_status`, `leave_room`, `get_room_push_subscriptions`, `remove_expired_push_subscription`.

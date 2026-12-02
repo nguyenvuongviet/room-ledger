@@ -149,6 +149,53 @@ export async function unsubscribePushNotification(
     .eq("endpoint", endpoint);
 }
 
+const PUSH_OPT_OUT_KEY = "sotro_push_opted_out";
+
+export function isPushOptedOut(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem(PUSH_OPT_OUT_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+export function setPushOptedOut(optedOut: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (optedOut) {
+      window.localStorage.setItem(PUSH_OPT_OUT_KEY, "true");
+    } else {
+      window.localStorage.removeItem(PUSH_OPT_OUT_KEY);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export async function tryAutoSubscribePush(userId: string): Promise<boolean> {
+  if (!isPushSupported() || isIosBrowserNotStandalone() || isPushOptedOut()) {
+    return false;
+  }
+  if (Notification.permission === "denied") {
+    return false;
+  }
+
+  try {
+    const existing = await getCurrentSubscription();
+    if (existing) {
+      return true;
+    }
+
+    // Attempt auto-subscribe (succeeds immediately if permission is already 'granted'
+    // or if browser allows prompt on mount; on iOS Safari 'default' requires a tap gesture)
+    const res = await subscribePushNotification(userId);
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 export function triggerPushNotification(payload: PushTriggerPayload): void {
   if (typeof window === "undefined") return;
   if (!payload.targetMemberIds || payload.targetMemberIds.length === 0) return;
