@@ -1,8 +1,37 @@
+import { getBankByBinOrCode, isMoMoBin, resolveVietQrBin } from "@/lib/banks";
+
 export interface VietQRParams {
   bankBin: string;
   accountNo: string;
   amount?: number;
   description?: string;
+}
+
+export interface BankDeepLinkParams {
+  senderAppCode: string;
+  receiverBankBin: string | null | undefined;
+  receiverAccountNo: string | null | undefined;
+  receiverAccountName?: string | null;
+  amount: number;
+  description: string;
+}
+
+export interface MomoLinkParams {
+  receiverBankBin: string | null | undefined;
+  receiverAccountNo: string | null | undefined;
+  receiverAccountName?: string | null;
+  amount: number;
+  description: string;
+}
+
+export interface VietQrImageParams {
+  bankBin: string | null | undefined;
+  accountNo: string | null | undefined;
+  accountName?: string | null;
+  amount?: number;
+  description?: string;
+  template?: "print" | "compact2" | "compact" | "qr_only";
+  format?: "svg" | "png";
 }
 
 function formatTLV(tag: string, value: string): string {
@@ -19,6 +48,21 @@ export function stripVietnameseDiacritics(input: string): string {
     .replace(/[^a-zA-Z0-9\s._-]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+/**
+ * Strips Vietnamese diacritics and keeps only [A-Za-z0-9 ] up to maxLength.
+ */
+export function sanitizeTransferText(text: string, maxLength = 25): string {
+  return text
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
+    .replace(/[^A-Za-z0-9 ]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, maxLength);
 }
 
 /**
@@ -50,8 +94,8 @@ export function generateVietQRString({
   amount,
   description,
 }: VietQRParams): string {
-  const cleanBin = bankBin.trim();
-  const cleanAccountNo = accountNo.trim();
+  const cleanBin = resolveVietQrBin(bankBin) ?? bankBin.trim();
+  const cleanAccountNo = accountNo.replace(/\s+/g, "");
   const roundedAmount = amount !== undefined ? Math.round(amount) : 0;
 
   const beneficiaryInfo =
@@ -63,23 +107,20 @@ export function generateVietQRString({
     formatTLV("02", "QRIBFTTA");
 
   const parts: string[] = [
-    formatTLV("00", "01"), // Payload Format Indicator
-    formatTLV("01", roundedAmount > 0 ? "12" : "11"), // Dynamic vs Static QR
-    formatTLV("38", merchantAccountInfo), // Napas 247 Merchant Account Info
-    formatTLV("53", "704"), // Currency: VND
+    formatTLV("00", "01"),
+    formatTLV("01", roundedAmount > 0 ? "12" : "11"),
+    formatTLV("38", merchantAccountInfo),
+    formatTLV("53", "704"),
   ];
 
   if (roundedAmount > 0) {
     parts.push(formatTLV("54", String(roundedAmount)));
   }
 
-  parts.push(formatTLV("58", "VN")); // Country Code
+  parts.push(formatTLV("58", "VN"));
 
   if (description) {
-    const cleanDescription = stripVietnameseDiacritics(description).slice(
-      0,
-      50,
-    );
+    const cleanDescription = sanitizeTransferText(description, 25);
     if (cleanDescription.length > 0) {
       parts.push(formatTLV("62", formatTLV("08", cleanDescription)));
     }
@@ -89,4 +130,262 @@ export function generateVietQRString({
   const crc = computeCRC16CCITT(payloadWithoutCrc);
 
   return `${payloadWithoutCrc}${crc}`;
+}
+
+/**
+ * Builds VietQR Quick Link image URL (default print.svg with VietQR + Napas 247 + bank/MoMo logos).
+ */
+export function buildVietQrImageUrl({
+  bankBin,
+  accountNo,
+  accountName,
+  amount,
+  description,
+  template = "print",
+  format = "svg",
+}: VietQrImageParams): string | null {
+  const resolvedBin = resolveVietQrBin(bankBin);
+  if (!resolvedBin || !accountNo) return null;
+
+  const cleanAccountNo = accountNo.replace(/\s+/g, "");
+  if (!cleanAccountNo) return null;
+
+  const params = new URLSearchParams();
+  const roundedAmount = amount !== undefined ? Math.round(amount) : 0;
+  if (roundedAmount > 0) {
+    params.set("amount", String(roundedAmount));
+  }
+
+  if (description) {
+    const cleanInfo = sanitizeTransferText(description, 50);
+    if (cleanInfo) {
+      params.set("addInfo", cleanInfo);
+    }
+  }
+
+  if (accountName) {
+    const cleanName = sanitizeTransferText(accountName, 50);
+    if (cleanName) {
+      params.set("accountName", cleanName);
+    }
+  }
+
+  const query = params.toString();
+  const baseUrl = `https://img.vietqr.io/image/${resolvedBin}-${encodeURIComponent(cleanAccountNo)}-${template}.${format}`;
+  return query ? `${baseUrl}?${query}` : baseUrl;
+}
+
+/**
+ * Builds same-origin proxy URL for downloading VietQR print.png without CORS issues.
+ */
+export function buildVietQrProxyUrl({
+  bankBin,
+  accountNo,
+  accountName,
+  amount,
+  description,
+}: Omit<VietQrImageParams, "template" | "format">): string | null {
+  const resolvedBin = resolveVietQrBin(bankBin);
+  if (!resolvedBin || !accountNo) return null;
+
+  const cleanAccountNo = accountNo.replace(/\s+/g, "");
+  if (!cleanAccountNo) return null;
+
+  const params = new URLSearchParams();
+  params.set("bin", resolvedBin);
+  params.set("accountNo", cleanAccountNo);
+
+  const roundedAmount = amount !== undefined ? Math.round(amount) : 0;
+  if (roundedAmount > 0) {
+    params.set("amount", String(roundedAmount));
+  }
+
+  if (description) {
+    const cleanInfo = sanitizeTransferText(description, 50);
+    if (cleanInfo) {
+      params.set("addInfo", cleanInfo);
+    }
+  }
+
+  if (accountName) {
+    const cleanName = sanitizeTransferText(accountName, 50);
+    if (cleanName) {
+      params.set("accountName", cleanName);
+    }
+  }
+
+  return `/api/vietqr-image?${params.toString()}`;
+}
+
+/**
+ * Builds standard VietQR Deep Link using short bank vietqrCode (e.g. @mb, @vcb, @momo).
+ */
+export function buildBankDeepLink({
+  senderAppCode,
+  receiverBankBin,
+  receiverAccountNo,
+  receiverAccountName,
+  amount,
+  description,
+}: BankDeepLinkParams): string | null {
+  if (!receiverBankBin || !receiverAccountNo) {
+    return null;
+  }
+
+  const cleanAccountNo = receiverAccountNo.replace(/\s+/g, "");
+  if (!cleanAccountNo) return null;
+
+  const receiverBank = getBankByBinOrCode(receiverBankBin);
+  const receiverBankCode = receiverBank?.vietqrCode;
+  if (!receiverBankCode) return null;
+
+  const params = new URLSearchParams();
+  params.set("app", senderAppCode);
+  params.set("ba", `${cleanAccountNo}@${receiverBankCode}`);
+  params.set("am", String(Math.round(amount)));
+
+  const cleanNote = sanitizeTransferText(description, 25);
+  if (cleanNote) {
+    params.set("tn", cleanNote);
+  }
+
+  const cleanName = sanitizeTransferText(receiverAccountName || "", 40);
+  if (cleanName) {
+    params.set("bn", cleanName);
+  }
+
+  return `https://dl.vietqr.io/pay?${params.toString()}`;
+}
+
+/**
+ * Builds MoMo payment link (nhantien.momo.vn for MoMo wallets, or dl.vietqr.io?app=momo for bank accounts).
+ */
+export function buildMomoLink({
+  receiverBankBin,
+  receiverAccountNo,
+  receiverAccountName,
+  amount,
+  description,
+}: MomoLinkParams): string | null {
+  if (!receiverAccountNo) return null;
+  const cleanAccountNo = receiverAccountNo.replace(/\s+/g, "");
+  if (!cleanAccountNo) return null;
+
+  if (isMoMoBin(receiverBankBin)) {
+    return `https://nhantien.momo.vn/${cleanAccountNo}/${Math.round(amount)}`;
+  }
+
+  return buildBankDeepLink({
+    senderAppCode: "momo",
+    receiverBankBin,
+    receiverAccountNo: cleanAccountNo,
+    receiverAccountName,
+    amount,
+    description,
+  });
+}
+
+/**
+ * Exports a high-res white-padded PNG from QRCodeCanvas.
+ * Uses navigator.share with File on mobile when supported, otherwise triggers direct PNG download.
+ */
+export async function saveQRCanvasAsPng(
+  sourceCanvas: HTMLCanvasElement,
+  filename: string,
+): Promise<void> {
+  const padding = 32;
+  const outCanvas = document.createElement("canvas");
+  outCanvas.width = sourceCanvas.width + padding * 2;
+  outCanvas.height = sourceCanvas.height + padding * 2;
+
+  const ctx = outCanvas.getContext("2d");
+  if (ctx) {
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, outCanvas.width, outCanvas.height);
+    ctx.drawImage(sourceCanvas, padding, padding);
+  }
+
+  const blob = await new Promise<Blob | null>((resolve) =>
+    outCanvas.toBlob((b) => resolve(b), "image/png"),
+  );
+
+  if (blob && typeof navigator !== "undefined" && typeof File !== "undefined") {
+    const file = new File([blob], filename, { type: "image/png" });
+    if (
+      typeof navigator.canShare === "function" &&
+      navigator.canShare({ files: [file] })
+    ) {
+      try {
+        await navigator.share({
+          files: [file],
+          title: "Mã VietQR - Sổ trọ",
+        });
+        return;
+      } catch (err) {
+        if (err instanceof Error && err.name === "AbortError") {
+          return;
+        }
+        // Fallback to direct download on non-abort error
+      }
+    }
+  }
+
+  const url = outCanvas.toDataURL("image/png");
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+}
+
+/**
+ * Downloads VietQR PNG via same-origin proxy (supports iOS/Android Share Sheet),
+ * falling back to local QRCodeCanvas PNG if offline or proxy fails.
+ */
+export async function saveQRImageFromUrl(
+  proxyUrl: string | null,
+  fallbackCanvas: HTMLCanvasElement | null,
+  filename: string,
+): Promise<void> {
+  if (proxyUrl) {
+    try {
+      const response = await fetch(proxyUrl);
+      const contentType = response.headers.get("content-type") || "";
+      if (response.ok && contentType.includes("image/png")) {
+        const blob = await response.blob();
+        if (typeof navigator !== "undefined" && typeof File !== "undefined") {
+          const file = new File([blob], filename, { type: "image/png" });
+          if (
+            typeof navigator.canShare === "function" &&
+            navigator.canShare({ files: [file] })
+          ) {
+            try {
+              await navigator.share({
+                files: [file],
+                title: "Mã VietQR - Sổ trọ",
+              });
+              return;
+            } catch (err) {
+              if (err instanceof Error && err.name === "AbortError") {
+                return;
+              }
+            }
+          }
+        }
+
+        const blobUrl = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = blobUrl;
+        a.download = filename;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+        return;
+      }
+    } catch {
+      // Fall through to local canvas fallback
+    }
+  }
+
+  if (fallbackCanvas) {
+    await saveQRCanvasAsPng(fallbackCanvas, filename);
+  }
 }

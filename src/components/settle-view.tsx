@@ -1,23 +1,23 @@
 "use client";
 
-import { Suspense, useEffect, useState, useMemo } from "react";
-import { usePathname, useSearchParams } from "next/navigation";
-import { useRoomData } from "@/components/room-data-provider";
-import { formatVND, formatShortDateTime } from "@/lib/format";
 import { PaymentSheet } from "@/components/payment-sheet";
+import { useRoomData } from "@/components/room-data-provider";
+import { formatShortDateTime, formatVND } from "@/lib/format";
 import type {
-  RoomMember,
   ExpenseItem,
   ExpenseSplit,
   PaymentMethod,
+  RoomMember,
 } from "@/lib/types";
 import {
+  ArrowRight,
+  BadgeCheck,
   CheckCircle2,
   Clock,
-  ArrowRight,
   Loader2,
-  BadgeCheck,
 } from "lucide-react";
+import { usePathname, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useMemo, useState } from "react";
 
 type SettleTab = "pay" | "receive" | "done";
 
@@ -122,7 +122,7 @@ function SettleViewContent() {
     await optimisticUpdateSplitStatus(
       split.id,
       "confirm",
-      split.payment_method ?? "cash"
+      split.payment_method ?? "cash",
     );
     setConfirmingId(null);
   }
@@ -240,7 +240,7 @@ function SettleViewContent() {
                       </p>
                       <p className="mt-1 text-[11px] text-slate-400">
                         {formatShortDateTime(
-                          expense.spent_at || expense.created_at
+                          expense.spent_at || expense.created_at,
                         )}
                       </p>
                     </div>

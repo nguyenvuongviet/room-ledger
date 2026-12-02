@@ -1,12 +1,12 @@
 "use client";
 
-import { useState, useEffect, useMemo, type FormEvent } from "react";
-import { createClient } from "@/lib/supabase/client";
 import { useRoomData } from "@/components/room-data-provider";
+import { formatDotNumber, formatVND, parseDigits } from "@/lib/format";
 import { triggerPushNotification } from "@/lib/push-client";
 import { splitAmountEqually } from "@/lib/settlement";
-import { formatVND, formatDotNumber, parseDigits } from "@/lib/format";
-import { X, Check, Loader2, Users, SlidersHorizontal } from "lucide-react";
+import { createClient } from "@/lib/supabase/client";
+import { Check, Loader2, SlidersHorizontal, Users, X } from "lucide-react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 
 interface ExpenseSheetProps {
   open: boolean;
@@ -20,12 +20,15 @@ const QUICK_AMOUNTS = [
 ];
 
 const SUGGESTED_TITLES = [
-  "Đi chợ rau thịt",
+  "Rau",
   "Gạo",
-  "Nước uống",
-  "Đồ dùng chung",
+  "Trứng",
+  "Gia vị",
+  "Ăn uống",
+  "Đồ dùng",
   "Siêu thị",
   "Điện nước",
+  "Khác",
 ];
 
 type SplitMode = "equal" | "custom";
@@ -40,7 +43,7 @@ export function ExpenseSheet({ open, onClose }: ExpenseSheetProps) {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [splitMode, setSplitMode] = useState<SplitMode>("equal");
   const [customAmounts, setCustomAmounts] = useState<Record<string, number>>(
-    {}
+    {},
   );
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -54,9 +57,7 @@ export function ExpenseSheet({ open, onClose }: ExpenseSheetProps) {
       .filter((m) => !m.is_away)
       .map((m) => m.id);
     setSelectedIds(
-      availableIds.length > 0
-        ? availableIds
-        : activeMembers.map((m) => m.id)
+      availableIds.length > 0 ? availableIds : activeMembers.map((m) => m.id),
     );
     setSplitMode("equal");
     setCustomAmounts({});
@@ -65,7 +66,7 @@ export function ExpenseSheet({ open, onClose }: ExpenseSheetProps) {
 
   const equalSplits = useMemo(
     () => splitAmountEqually(totalAmount, selectedIds),
-    [totalAmount, selectedIds]
+    [totalAmount, selectedIds],
   );
 
   function handleSwitchMode(mode: SplitMode) {
@@ -92,7 +93,7 @@ export function ExpenseSheet({ open, onClose }: ExpenseSheetProps) {
 
   const customSum = useMemo(
     () => selectedIds.reduce((sum, id) => sum + (customAmounts[id] ?? 0), 0),
-    [selectedIds, customAmounts]
+    [selectedIds, customAmounts],
   );
 
   const customDiff = totalAmount - customSum;
@@ -129,12 +130,12 @@ export function ExpenseSheet({ open, onClose }: ExpenseSheetProps) {
           p_splits: pSplits,
           p_receipt_url: null,
           p_spent_at: new Date().toISOString(),
-        }
+        },
       );
 
       if (rpcError) {
         setError(
-          rpcError.message || "Không thể lưu khoản chi. Vui lòng thử lại."
+          rpcError.message || "Không thể lưu khoản chi. Vui lòng thử lại.",
         );
         return;
       }

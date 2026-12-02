@@ -1,16 +1,16 @@
-import { Suspense, type ReactNode } from "react";
-import { redirect } from "next/navigation";
-import { connection } from "next/server";
-import { createClient } from "@/lib/supabase/server";
 import { RoomBottomNav } from "@/components/room-bottom-nav";
 import { RoomDataProvider } from "@/components/room-data-provider";
+import { createClient } from "@/lib/supabase/server";
 import type {
-  RoomInfo,
-  RoomMember,
-  MyRoomSummary,
   ExpenseItem,
   ExpenseSplit,
+  MyRoomSummary,
+  RoomInfo,
+  RoomMember,
 } from "@/lib/types";
+import { redirect } from "next/navigation";
+import { connection } from "next/server";
+import { Suspense, type ReactNode } from "react";
 
 interface RoomLayoutProps {
   children: ReactNode;
@@ -75,14 +75,14 @@ async function RoomLayoutGuard({ children, params }: RoomLayoutProps) {
     supabase
       .from("room_members")
       .select(
-        "id, room_id, user_id, display_name, role, is_away, away_until, bank_bin, bank_account_no, bank_account_name, left_at, created_at"
+        "id, room_id, user_id, display_name, role, is_away, away_until, bank_bin, bank_account_no, bank_account_name, left_at, created_at",
       )
       .eq("room_id", roomId)
       .order("created_at", { ascending: true }),
     supabase
       .from("expenses")
       .select(
-        "id, room_id, cycle_id, paid_by, title, total_amount, receipt_url, spent_at, deleted_at, created_at, expense_splits(id, expense_id, member_id, amount, status, payment_method, paid_at, confirmed_at)"
+        "id, room_id, cycle_id, paid_by, title, total_amount, receipt_url, spent_at, deleted_at, created_at, expense_splits(id, expense_id, member_id, amount, status, payment_method, paid_at, confirmed_at)",
       )
       .eq("room_id", roomId)
       .is("deleted_at", null)
@@ -91,7 +91,7 @@ async function RoomLayoutGuard({ children, params }: RoomLayoutProps) {
     supabase
       .from("room_members")
       .select(
-        "room_id, role, display_name, created_at, rooms!inner(id, name, invite_code)"
+        "room_id, role, display_name, created_at, rooms!inner(id, name, invite_code)",
       )
       .eq("user_id", user.id)
       .is("left_at", null)
@@ -109,12 +109,12 @@ async function RoomLayoutGuard({ children, params }: RoomLayoutProps) {
     redirect("/");
   }
 
-  const expenses: ExpenseItem[] = (
-    (expensesData ?? []) as RawExpenseRow[]
-  ).map(({ expense_splits, ...rest }) => ({
-    ...rest,
-    splits: expense_splits ?? [],
-  }));
+  const expenses: ExpenseItem[] = ((expensesData ?? []) as RawExpenseRow[]).map(
+    ({ expense_splits, ...rest }) => ({
+      ...rest,
+      splits: expense_splits ?? [],
+    }),
+  );
 
   const myRooms: MyRoomSummary[] = (myRoomsData ?? []).map((row) => {
     const roomsField = row.rooms as

@@ -1,6 +1,5 @@
-import { NextResponse } from "next/server";
-import { connection } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { connection, NextResponse } from "next/server";
 
 export async function GET(request: Request) {
   await connection();
@@ -10,7 +9,7 @@ export async function GET(request: Request) {
     if (authHeader !== `Bearer ${cronSecret}`) {
       return NextResponse.json(
         { ok: false, error: "Unauthorized" },
-        { status: 401, headers: { "Cache-Control": "no-store" } }
+        { status: 401, headers: { "Cache-Control": "no-store" } },
       );
     }
   }
@@ -23,7 +22,7 @@ export async function GET(request: Request) {
   if (!supabaseUrl || !supabaseKey) {
     return NextResponse.json(
       { ok: false, error: "Missing Supabase environment variables" },
-      { status: 500, headers: { "Cache-Control": "no-store" } }
+      { status: 500, headers: { "Cache-Control": "no-store" } },
     );
   }
 
@@ -36,20 +35,20 @@ export async function GET(request: Request) {
     if (error) {
       return NextResponse.json(
         { ok: false, error: error.message },
-        { status: 500, headers: { "Cache-Control": "no-store" } }
+        { status: 500, headers: { "Cache-Control": "no-store" } },
       );
     }
 
     return NextResponse.json(
       { ok: true, timestamp: new Date().toISOString() },
-      { status: 200, headers: { "Cache-Control": "no-store" } }
+      { status: 200, headers: { "Cache-Control": "no-store" } },
     );
   } catch (err: unknown) {
     const message =
       err instanceof Error ? err.message : "Unknown database connection error";
     return NextResponse.json(
       { ok: false, error: message },
-      { status: 500, headers: { "Cache-Control": "no-store" } }
+      { status: 500, headers: { "Cache-Control": "no-store" } },
     );
   }
 }

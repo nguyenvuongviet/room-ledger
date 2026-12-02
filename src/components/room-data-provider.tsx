@@ -1,31 +1,31 @@
 "use client";
 
-import {
-  createContext,
-  useContext,
-  useState,
-  useEffect,
-  useMemo,
-  useCallback,
-  useRef,
-  type ReactNode,
-} from "react";
-import { useRouter } from "next/navigation";
-import { createClient } from "@/lib/supabase/client";
+import { formatVND } from "@/lib/format";
 import {
   triggerPushNotification,
   tryAutoSubscribePush,
 } from "@/lib/push-client";
-import { formatVND } from "@/lib/format";
+import { createClient } from "@/lib/supabase/client";
 import type {
-  RoomInfo,
-  MyRoomSummary,
-  RoomMember,
   ExpenseItem,
   ExpenseSplit,
+  MyRoomSummary,
   PaymentMethod,
+  RoomInfo,
+  RoomMember,
   SplitStatus,
 } from "@/lib/types";
+import { useRouter } from "next/navigation";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 export interface RoomInitialData {
   room: RoomInfo;
@@ -53,7 +53,7 @@ interface RoomDataContextValue {
   optimisticUpdateSplitStatus: (
     splitId: string,
     action: "claim" | "confirm" | "reset",
-    paymentMethod?: PaymentMethod | null
+    paymentMethod?: PaymentMethod | null,
   ) => Promise<ActionResult>;
   optimisticUpdateMember: (patch: Partial<RoomMember>) => void;
   optimisticDeleteExpense: (expenseId: string) => Promise<ActionResult>;
@@ -102,14 +102,14 @@ export function RoomDataProvider({
 
   const activeMembers = useMemo(
     () => members.filter((m) => !m.left_at),
-    [members]
+    [members],
   );
 
   const currentMember = useMemo(
     () =>
       members.find((m) => m.id === initialData.currentMemberId) ??
       initialData.members.find((m) => m.id === initialData.currentMemberId)!,
-    [members, initialData.currentMemberId, initialData.members]
+    [members, initialData.currentMemberId, initialData.members],
   );
 
   // Auto-enable Web Push notifications on mount unless user opted out
@@ -140,14 +140,14 @@ export function RoomDataProvider({
         supabase
           .from("room_members")
           .select(
-            "id, room_id, user_id, display_name, role, is_away, away_until, bank_bin, bank_account_no, bank_account_name, left_at, created_at"
+            "id, room_id, user_id, display_name, role, is_away, away_until, bank_bin, bank_account_no, bank_account_name, left_at, created_at",
           )
           .eq("room_id", room.id)
           .order("created_at", { ascending: true }),
         supabase
           .from("expenses")
           .select(
-            "id, room_id, cycle_id, paid_by, title, total_amount, receipt_url, spent_at, deleted_at, created_at, expense_splits(id, expense_id, member_id, amount, status, payment_method, paid_at, confirmed_at)"
+            "id, room_id, cycle_id, paid_by, title, total_amount, receipt_url, spent_at, deleted_at, created_at, expense_splits(id, expense_id, member_id, amount, status, payment_method, paid_at, confirmed_at)",
           )
           .eq("room_id", room.id)
           .is("deleted_at", null)
@@ -162,8 +162,8 @@ export function RoomDataProvider({
         curr.map((r) =>
           r.id === updated.id
             ? { ...r, name: updated.name, invite_code: updated.invite_code }
-            : r
-        )
+            : r,
+        ),
       );
     }
 
@@ -176,7 +176,7 @@ export function RoomDataProvider({
         ({ expense_splits, ...rest }) => ({
           ...rest,
           splits: expense_splits ?? [],
-        })
+        }),
       );
       setExpenses(mapped);
     }
@@ -205,7 +205,7 @@ export function RoomDataProvider({
           table: "expenses",
           filter: `room_id=eq.${room.id}`,
         },
-        scheduleRefresh
+        scheduleRefresh,
       )
       .on(
         "postgres_changes",
@@ -214,7 +214,7 @@ export function RoomDataProvider({
           schema: "public",
           table: "expense_splits",
         },
-        scheduleRefresh
+        scheduleRefresh,
       )
       .on(
         "postgres_changes",
@@ -224,7 +224,7 @@ export function RoomDataProvider({
           table: "room_members",
           filter: `room_id=eq.${room.id}`,
         },
-        scheduleRefresh
+        scheduleRefresh,
       )
       .on(
         "postgres_changes",
@@ -234,7 +234,7 @@ export function RoomDataProvider({
           table: "rooms",
           filter: `id=eq.${room.id}`,
         },
-        scheduleRefresh
+        scheduleRefresh,
       )
       .subscribe((status) => {
         if (status === "SUBSCRIBED") {
@@ -308,20 +308,18 @@ export function RoomDataProvider({
       setRoom((curr) => ({ ...curr, ...patch }));
       if (patch.name !== undefined) {
         setMyRooms((curr) =>
-          curr.map((r) =>
-            r.id === room.id ? { ...r, name: patch.name! } : r
-          )
+          curr.map((r) => (r.id === room.id ? { ...r, name: patch.name! } : r)),
         );
       }
     },
-    [room.id]
+    [room.id],
   );
 
   const optimisticUpdateSplitStatus = useCallback(
     async (
       splitId: string,
       action: "claim" | "confirm" | "reset",
-      paymentMethod: PaymentMethod | null = "cash"
+      paymentMethod: PaymentMethod | null = "cash",
     ): Promise<ActionResult> => {
       const nextStatus: SplitStatus =
         action === "claim"
@@ -369,9 +367,9 @@ export function RoomDataProvider({
                         ? null
                         : s.confirmed_at,
                 }
-              : s
+              : s,
           ),
-        }))
+        })),
       );
 
       try {
@@ -436,18 +434,18 @@ export function RoomDataProvider({
       currentMember.display_name,
       room.id,
       refreshRoomData,
-    ]
+    ],
   );
 
   const optimisticUpdateMember = useCallback(
     (patch: Partial<RoomMember>) => {
       setMembers((curr) =>
         curr.map((m) =>
-          m.id === initialData.currentMemberId ? { ...m, ...patch } : m
-        )
+          m.id === initialData.currentMemberId ? { ...m, ...patch } : m,
+        ),
       );
     },
-    [initialData.currentMemberId]
+    [initialData.currentMemberId],
   );
 
   const optimisticDeleteExpense = useCallback(
@@ -474,7 +472,7 @@ export function RoomDataProvider({
         return { error: "Có lỗi kết nối xảy ra." };
       }
     },
-    [expenses, refreshRoomData]
+    [expenses, refreshRoomData],
   );
 
   const value = useMemo<RoomDataContextValue>(
@@ -506,7 +504,7 @@ export function RoomDataProvider({
       optimisticUpdateSplitStatus,
       optimisticUpdateMember,
       optimisticDeleteExpense,
-    ]
+    ],
   );
 
   return (

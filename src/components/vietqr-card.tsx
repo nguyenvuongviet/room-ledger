@@ -1,22 +1,27 @@
 "use client";
 
-import { useRef, useState } from "react";
-import { QRCodeCanvas } from "qrcode.react";
-import { createClient } from "@/lib/supabase/client";
-import { generateVietQRString } from "@/lib/vietqr";
-import { getBankByBin } from "@/lib/banks";
+import { getBankByBinOrCode, isMoMoBin } from "@/lib/banks";
 import { formatVND } from "@/lib/format";
+import { createClient } from "@/lib/supabase/client";
 import type { RoomMember, SettlementTransferRecord } from "@/lib/types";
 import {
-  Copy,
-  Check,
-  Download,
+  buildVietQrImageUrl,
+  buildVietQrProxyUrl,
+  generateVietQRString,
+  saveQRImageFromUrl,
+} from "@/lib/vietqr";
+import {
+  AlertCircle,
   ArrowRight,
+  Check,
   CheckCircle2,
   Clock,
-  AlertCircle,
+  Copy,
+  Download,
   Loader2,
 } from "lucide-react";
+import { QRCodeCanvas } from "qrcode.react";
+import { useRef, useState } from "react";
 
 interface VietQRCardProps {
   transfer: SettlementTransferRecord;
@@ -37,26 +42,51 @@ export function VietQRCard({
 }: VietQRCardProps) {
   const qrWrapperRef = useRef<HTMLDivElement>(null);
   const [copied, setCopied] = useState<CopyField>(null);
+  const [imgFailed, setImgFailed] = useState(false);
+  const [savingQR, setSavingQR] = useState(false);
   const [updating, setUpdating] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const isSender = currentMemberId === transfer.from_member_id;
   const isReceiver = currentMemberId === transfer.to_member_id;
 
-  const hasBankInfo = Boolean(
-    toMember?.bank_bin && toMember?.bank_account_no
-  );
-  const bankInfo = getBankByBin(toMember?.bank_bin);
+  const receiverIsMoMo = isMoMoBin(toMember?.bank_bin);
+  const bankInfo = getBankByBinOrCode(toMember?.bank_bin);
+  const hasBankInfo = Boolean(bankInfo && toMember?.bank_account_no);
 
   const qrValue =
-    hasBankInfo && toMember?.bank_bin && toMember?.bank_account_no
+    hasBankInfo && bankInfo && toMember?.bank_account_no
       ? generateVietQRString({
-          bankBin: toMember.bank_bin,
+          bankBin: bankInfo.bin,
           accountNo: toMember.bank_account_no,
           amount: transfer.amount,
           description: transfer.transfer_code,
         })
       : "";
+
+  const vietQrSvgUrl =
+    hasBankInfo && bankInfo && toMember?.bank_account_no
+      ? buildVietQrImageUrl({
+          bankBin: bankInfo.bin,
+          accountNo: toMember.bank_account_no,
+          accountName: toMember.bank_account_name,
+          amount: transfer.amount,
+          description: transfer.transfer_code,
+          template: "print",
+          format: "svg",
+        })
+      : null;
+
+  const vietQrProxyUrl =
+    hasBankInfo && bankInfo && toMember?.bank_account_no
+      ? buildVietQrProxyUrl({
+          bankBin: bankInfo.bin,
+          accountNo: toMember.bank_account_no,
+          accountName: toMember.bank_account_name,
+          amount: transfer.amount,
+          description: transfer.transfer_code,
+        })
+      : null;
 
   async function handleCopy(field: Exclude<CopyField, null>, text: string) {
     try {
@@ -68,14 +98,19 @@ export function VietQRCard({
     }
   }
 
-  function handleDownloadQR() {
-    const canvas = qrWrapperRef.current?.querySelector("canvas");
-    if (!canvas) return;
-    const url = canvas.toDataURL("image/png");
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `vietqr-${transfer.transfer_code.replace(/\s+/g, "-").toLowerCase()}.png`;
-    a.click();
+  async function handleDownloadQR() {
+    const canvas = qrWrapperRef.current?.querySelector("canvas") ?? null;
+    if (!vietQrProxyUrl && !canvas) return;
+    setSavingQR(true);
+    try {
+      await saveQRImageFromUrl(
+        vietQrProxyUrl,
+        canvas,
+        `vietqr-${transfer.transfer_code.replace(/\s+/g, "-").toLowerCase()}.png`,
+      );
+    } finally {
+      setSavingQR(false);
+    }
   }
 
   async function handleUpdateStatus(nextStatus: "claimed" | "confirmed") {
@@ -155,35 +190,34 @@ export function VietQRCard({
       {transfer.status !== "confirmed" && (
         <div className="mt-3.5">
           {hasBankInfo && qrValue ? (
-            <div className="rounded-2xl border border-white/80 bg-white/80 p-3.5">
-              <div className="flex flex-col items-center">
-                <div
-                  ref={qrWrapperRef}
-                  className="rounded-2xl border border-slate-100 bg-white p-2.5 shadow-2xs"
-                >
-                  <QRCodeCanvas
-                    value={qrValue}
-                    size={168}
-                    level="M"
-                    includeMargin={false}
-                  />
-                </div>
+            <div className="space-y-3 rounded-2xl border border-white/80 bg-white/85 p-3.5">
+              {/* Hidden high-res QR canvas for offline PNG fallback */}
+              <div ref={qrWrapperRef} className="hidden" aria-hidden="true">
+                <QRCodeCanvas value={qrValue} size={360} level="M" />
+              </div>
 
-                <div className="mt-2.5 text-center">
-                  <p className="text-xs font-bold text-slate-800">
-                    {bankInfo?.shortName ?? toMember?.bank_bin} •{" "}
-                    <span className="font-mono">{toMember?.bank_account_no}</span>
-                  </p>
-                  {toMember?.bank_account_name && (
-                    <p className="text-[11px] font-medium uppercase text-slate-500">
-                      {toMember.bank_account_name}
-                    </p>
-                  )}
-                </div>
+              <div className="flex flex-col items-center">
+                {vietQrSvgUrl && !imgFailed ? (
+                  <img
+                    src={vietQrSvgUrl}
+                    alt={`Mã VietQR chuyển cho ${toMember?.display_name ?? "người nhận"}`}
+                    onError={() => setImgFailed(true)}
+                    className="h-auto w-full max-w-62.5 rounded-2xl border border-slate-100 bg-white"
+                  />
+                ) : (
+                  <div className="rounded-2xl border border-slate-100 bg-white p-2.5 shadow-2xs">
+                    <QRCodeCanvas
+                      value={qrValue}
+                      size={180}
+                      level="M"
+                      includeMargin={false}
+                    />
+                  </div>
+                )}
               </div>
 
               {/* 1-Tap Copy & Download Buttons */}
-              <div className="mt-3 grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
                   onClick={() =>
@@ -194,12 +228,14 @@ export function VietQRCard({
                   {copied === "stk" ? (
                     <>
                       <Check className="h-3.5 w-3.5 text-emerald-600" />
-                      <span className="text-emerald-600">Đã copy STK</span>
+                      <span className="text-emerald-600">
+                        {receiverIsMoMo ? "Đã copy SĐT" : "Đã copy STK"}
+                      </span>
                     </>
                   ) : (
                     <>
                       <Copy className="h-3.5 w-3.5 text-slate-400" />
-                      <span>Copy STK</span>
+                      <span>{receiverIsMoMo ? "Copy SĐT" : "Copy STK"}</span>
                     </>
                   )}
                 </button>
@@ -244,11 +280,21 @@ export function VietQRCard({
 
                 <button
                   type="button"
-                  onClick={handleDownloadQR}
-                  className="flex items-center justify-center gap-1.5 rounded-xl border border-indigo-200/80 bg-indigo-50/80 px-2.5 py-2 text-xs font-semibold text-indigo-700 transition-colors hover:bg-indigo-100/80"
+                  disabled={savingQR}
+                  onClick={() => void handleDownloadQR()}
+                  className="flex items-center justify-center gap-1.5 rounded-xl border border-indigo-200/80 bg-indigo-50/80 px-2.5 py-2 text-xs font-semibold text-indigo-700 transition-colors hover:bg-indigo-100/80 disabled:opacity-60"
                 >
-                  <Download className="h-3.5 w-3.5" />
-                  <span>Tải ảnh QR</span>
+                  {savingQR ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <span>Đang tải...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Download className="h-3.5 w-3.5" />
+                      <span>Tải ảnh QR</span>
+                    </>
+                  )}
                 </button>
               </div>
             </div>
@@ -277,7 +323,7 @@ export function VietQRCard({
           type="button"
           disabled={updating}
           onClick={() => handleUpdateStatus("claimed")}
-          className="mt-3.5 flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 px-4 py-3 text-sm font-semibold text-white shadow-md shadow-indigo-600/20 transition-all hover:brightness-105 active:scale-[0.99] disabled:opacity-60"
+          className="mt-3.5 flex w-full items-center justify-center gap-2 rounded-2xl bg-linear-to-r from-indigo-600 to-violet-600 px-4 py-3 text-sm font-semibold text-white shadow-md shadow-indigo-600/20 transition-all hover:brightness-105 active:scale-[0.99] disabled:opacity-60"
         >
           {updating ? (
             <>

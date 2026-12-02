@@ -37,13 +37,14 @@ self.addEventListener("push", (event) => {
       tag: payload.tag,
       renotify: true,
       data: { url: payload.url },
-    })
+    }),
   );
 });
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const targetPath = (event.notification.data && event.notification.data.url) || "/";
+  const targetPath =
+    (event.notification.data && event.notification.data.url) || "/";
   const origin = self.location.origin;
   const targetUrl = new URL(targetPath, origin).href;
 
@@ -71,6 +72,6 @@ self.addEventListener("notificationclick", (event) => {
       if (self.clients.openWindow) {
         await self.clients.openWindow(targetUrl);
       }
-    })()
+    })(),
   );
 });

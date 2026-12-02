@@ -36,7 +36,9 @@ export function isIosBrowserNotStandalone(): boolean {
   return !isStandalone;
 }
 
-export function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
+export function urlBase64ToUint8Array(
+  base64String: string,
+): Uint8Array<ArrayBuffer> {
   const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
   const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
   const rawData = window.atob(base64);
@@ -51,7 +53,8 @@ export function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuf
 export async function getCurrentSubscription(): Promise<PushSubscription | null> {
   if (!isPushSupported()) return null;
   try {
-    const registration = await navigator.serviceWorker.getRegistration("/sw.js");
+    const registration =
+      await navigator.serviceWorker.getRegistration("/sw.js");
     if (!registration) return null;
     return await registration.pushManager.getSubscription();
   } catch {
@@ -118,7 +121,7 @@ export async function subscribePushNotification(userId: string): Promise<{
       auth,
       user_agent: window.navigator.userAgent,
     },
-    { onConflict: "user_id,endpoint" }
+    { onConflict: "user_id,endpoint" },
   );
 
   if (error) {
@@ -129,7 +132,7 @@ export async function subscribePushNotification(userId: string): Promise<{
 }
 
 export async function unsubscribePushNotification(
-  userId: string
+  userId: string,
 ): Promise<void> {
   const subscription = await getCurrentSubscription();
   if (!subscription) return;

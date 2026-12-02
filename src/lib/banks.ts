@@ -1,40 +1,221 @@
 export interface BankInfo {
   bin: string;
   code: string;
+  vietqrCode: string;
   appId: string;
   name: string;
   shortName: string;
+  logo?: string;
   isWallet?: boolean;
 }
 
 export const VIETNAM_BANKS: BankInfo[] = [
-  { bin: "971025", code: "MOMO", appId: "momo", name: "Ví điện tử MoMo", shortName: "MoMo", isWallet: true },
-  { bin: "970422", code: "MB", appId: "mb", name: "Ngân hàng TMCP Quân đội", shortName: "MBBank" },
-  { bin: "970436", code: "VCB", appId: "vcb", name: "Ngân hàng TMCP Ngoại thương Việt Nam", shortName: "Vietcombank" },
-  { bin: "970407", code: "TCB", appId: "tcb", name: "Ngân hàng TMCP Kỹ thương Việt Nam", shortName: "Techcombank" },
-  { bin: "970416", code: "ACB", appId: "acb", name: "Ngân hàng TMCP Á Châu", shortName: "ACB" },
-  { bin: "970418", code: "BIDV", appId: "bidv", name: "Ngân hàng TMCP Đầu tư và Phát triển Việt Nam", shortName: "BIDV" },
-  { bin: "970423", code: "TPB", appId: "tpb", name: "Ngân hàng TMCP Tiên Phong", shortName: "TPBank" },
-  { bin: "970432", code: "VPB", appId: "vpb", name: "Ngân hàng TMCP Việt Nam Thịnh Vượng", shortName: "VPBank" },
-  { bin: "970415", code: "ICB", appId: "icb", name: "Ngân hàng TMCP Công thương Việt Nam", shortName: "VietinBank" },
-  { bin: "970403", code: "STB", appId: "stb", name: "Ngân hàng TMCP Sài Gòn Thương Tín", shortName: "Sacombank" },
-  { bin: "970441", code: "VIB", appId: "vib", name: "Ngân hàng TMCP Quốc tế Việt Nam", shortName: "VIB" },
-  { bin: "546034", code: "CAKE", appId: "cake", name: "Ngân hàng số CAKE by VPBank", shortName: "CAKE" },
-  { bin: "970405", code: "VBA", appId: "vba", name: "Ngân hàng Nông nghiệp và Phát triển Nông thôn", shortName: "Agribank" },
-  { bin: "970437", code: "HDB", appId: "hdb", name: "Ngân hàng TMCP Phát triển TP.HCM", shortName: "HDBank" },
-  { bin: "970448", code: "OCB", appId: "ocb", name: "Ngân hàng TMCP Phương Đông", shortName: "OCB" },
-  { bin: "970426", code: "MSB", appId: "msb", name: "Ngân hàng TMCP Hàng Hải Việt Nam", shortName: "MSB" },
-  { bin: "970443", code: "SHB", appId: "shb", name: "Ngân hàng TMCP Sài Gòn - Hà Nội", shortName: "SHB" },
-  { bin: "963388", code: "TIMO", appId: "timo", name: "Ngân hàng số Timo by Ban Viet", shortName: "Timo" },
+  {
+    bin: "971025",
+    code: "MOMO",
+    vietqrCode: "momo",
+    appId: "momo",
+    name: "Ví điện tử MoMo",
+    shortName: "MoMo",
+    isWallet: true,
+  },
+  {
+    bin: "970422",
+    code: "MB",
+    vietqrCode: "mb",
+    appId: "mb",
+    name: "Ngân hàng TMCP Quân đội",
+    shortName: "MBBank",
+    logo: "https://cdn.vietqr.io/img/MB.png",
+  },
+  {
+    bin: "970436",
+    code: "VCB",
+    vietqrCode: "vcb",
+    appId: "vcb",
+    name: "Ngân hàng TMCP Ngoại thương Việt Nam",
+    shortName: "Vietcombank",
+    logo: "https://cdn.vietqr.io/img/VCB.png",
+  },
+  {
+    bin: "970418",
+    code: "BIDV",
+    vietqrCode: "bidv",
+    appId: "bidv",
+    name: "Ngân hàng TMCP Đầu tư và Phát triển Việt Nam",
+    shortName: "BIDV",
+    logo: "https://cdn.vietqr.io/img/BIDV.png",
+  },
+  {
+    bin: "970407",
+    code: "TCB",
+    vietqrCode: "tcb",
+    appId: "tcb",
+    name: "Ngân hàng TMCP Kỹ thương Việt Nam",
+    shortName: "Techcombank",
+    logo: "https://cdn.vietqr.io/img/TCB.png",
+  },
+  {
+    bin: "970415",
+    code: "ICB",
+    vietqrCode: "icb",
+    appId: "icb",
+    name: "Ngân hàng TMCP Công thương Việt Nam",
+    shortName: "VietinBank",
+    logo: "https://cdn.vietqr.io/img/ICB.png",
+  },
+  {
+    bin: "970416",
+    code: "ACB",
+    vietqrCode: "acb",
+    appId: "acb",
+    name: "Ngân hàng TMCP Á Châu",
+    shortName: "ACB",
+    logo: "https://cdn.vietqr.io/img/ACB.png",
+  },
+  {
+    bin: "970432",
+    code: "VPB",
+    vietqrCode: "vpb",
+    appId: "vpb",
+    name: "Ngân hàng TMCP Việt Nam Thịnh Vượng",
+    shortName: "VPBank",
+    logo: "https://cdn.vietqr.io/img/VPB.png",
+  },
+  {
+    bin: "970423",
+    code: "TPB",
+    vietqrCode: "tpb",
+    appId: "tpb",
+    name: "Ngân hàng TMCP Tiên Phong",
+    shortName: "TPBank",
+    logo: "https://cdn.vietqr.io/img/TPB.png",
+  },
+  {
+    bin: "970403",
+    code: "STB",
+    vietqrCode: "stb",
+    appId: "stb",
+    name: "Ngân hàng TMCP Sài Gòn Thương Tín",
+    shortName: "Sacombank",
+    logo: "https://cdn.vietqr.io/img/SACOMBANK.png",
+  },
+  {
+    bin: "970405",
+    code: "VBA",
+    vietqrCode: "vba",
+    appId: "vba",
+    name: "Ngân hàng Nông nghiệp và Phát triển Nông thôn",
+    shortName: "Agribank",
+    logo: "https://cdn.vietqr.io/img/VBA.png",
+  },
+  {
+    bin: "970441",
+    code: "VIB",
+    vietqrCode: "vib",
+    appId: "vib",
+    name: "Ngân hàng TMCP Quốc tế Việt Nam",
+    shortName: "VIB",
+    logo: "https://cdn.vietqr.io/img/VIB.png",
+  },
+  {
+    bin: "970437",
+    code: "HDB",
+    vietqrCode: "hdb",
+    appId: "hdb",
+    name: "Ngân hàng TMCP Phát triển TP.HCM",
+    shortName: "HDBank",
+    logo: "https://cdn.vietqr.io/img/HDB.png",
+  },
+  {
+    bin: "970448",
+    code: "OCB",
+    vietqrCode: "ocb",
+    appId: "ocb",
+    name: "Ngân hàng TMCP Phương Đông",
+    shortName: "OCB",
+    logo: "https://cdn.vietqr.io/img/OCB.png",
+  },
+  {
+    bin: "970426",
+    code: "MSB",
+    vietqrCode: "msb",
+    appId: "msb",
+    name: "Ngân hàng TMCP Hàng Hải Việt Nam",
+    shortName: "MSB",
+    logo: "https://cdn.vietqr.io/img/MSB.png",
+  },
+  {
+    bin: "970443",
+    code: "SHB",
+    vietqrCode: "shb",
+    appId: "shb",
+    name: "Ngân hàng TMCP Sài Gòn - Hà Nội",
+    shortName: "SHB",
+    logo: "https://cdn.vietqr.io/img/SHB.png",
+  },
+  {
+    bin: "546034",
+    code: "CAKE",
+    vietqrCode: "cake",
+    appId: "cake",
+    name: "Ngân hàng số CAKE by VPBank",
+    shortName: "CAKE",
+    logo: "https://cdn.vietqr.io/img/CAKE.png",
+  },
+  {
+    bin: "963388",
+    code: "TIMO",
+    vietqrCode: "timo",
+    appId: "timo",
+    name: "Ngân hàng số Timo by Ban Viet",
+    shortName: "Timo",
+    logo: "https://cdn.vietqr.io/img/TIMO.png",
+  },
 ];
 
 export const SENDER_BANK_APPS: BankInfo[] = VIETNAM_BANKS.filter(
-  (b) => !b.isWallet
+  (b) => !b.isWallet,
 );
 
-export function getBankByBin(bin: string | null | undefined): BankInfo | undefined {
-  if (!bin) return undefined;
-  return VIETNAM_BANKS.find((bank) => bank.bin === bin);
+export function isMoMoBin(bin: string | null | undefined): boolean {
+  if (!bin) return false;
+  const upper = bin.trim().toUpperCase();
+  return upper === "971025" || upper === "MOMO";
+}
+
+export function resolveVietQrBin(
+  bankBin: string | null | undefined,
+): string | null {
+  if (!bankBin) return null;
+  const trimmed = bankBin.trim();
+  if (!trimmed) return null;
+  if (isMoMoBin(trimmed)) return "971025";
+  const found = getBankByBinOrCode(trimmed);
+  if (found) return found.bin;
+  return /^\d{6}$/.test(trimmed) ? trimmed : null;
+}
+
+export function getBankByBinOrCode(
+  binOrCode: string | null | undefined,
+): BankInfo | undefined {
+  if (!binOrCode) return undefined;
+  const normalized = binOrCode.trim().toUpperCase();
+  if (normalized === "971025" || normalized === "MOMO") {
+    return VIETNAM_BANKS.find((b) => b.bin === "971025");
+  }
+  return VIETNAM_BANKS.find(
+    (bank) =>
+      bank.bin.toUpperCase() === normalized ||
+      bank.vietqrCode.toUpperCase() === normalized ||
+      bank.code.toUpperCase() === normalized,
+  );
+}
+
+export function getBankByBin(
+  bin: string | null | undefined,
+): BankInfo | undefined {
+  return getBankByBinOrCode(bin);
 }
 
 export function isPhoneNumber(value: string | null | undefined): boolean {

@@ -1,9 +1,10 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
-import Link from "next/link";
-import { createClient } from "@/lib/supabase/client";
+import { ExpenseSheet } from "@/components/expense-sheet";
+import { PaymentSheet } from "@/components/payment-sheet";
 import { useRoomData } from "@/components/room-data-provider";
+import { RoomSwitcherSheet } from "@/components/room-switcher-sheet";
+import { formatShortDateTime, formatVND } from "@/lib/format";
 import {
   isIosBrowserNotStandalone,
   isPushOptedOut,
@@ -11,33 +12,32 @@ import {
   setPushOptedOut,
   subscribePushNotification,
 } from "@/lib/push-client";
-import { formatVND, formatShortDateTime } from "@/lib/format";
-import { ExpenseSheet } from "@/components/expense-sheet";
-import { PaymentSheet } from "@/components/payment-sheet";
-import { RoomSwitcherSheet } from "@/components/room-switcher-sheet";
+import { createClient } from "@/lib/supabase/client";
 import type {
-  RoomMember,
+  ExpenseAuditLog,
   ExpenseItem,
   ExpenseSplit,
-  ExpenseAuditLog,
   PaymentMethod,
+  RoomMember,
 } from "@/lib/types";
 import {
-  Plus,
-  ReceiptText,
-  Clock,
-  Trash2,
-  X,
-  History,
-  Loader2,
-  TrendingUp,
-  TrendingDown,
-  CheckCircle2,
-  RotateCcw,
   BarChart3,
   Bell,
+  CheckCircle2,
   ChevronDown,
+  Clock,
+  History,
+  Loader2,
+  Plus,
+  ReceiptText,
+  RotateCcw,
+  Trash2,
+  TrendingDown,
+  TrendingUp,
+  X,
 } from "lucide-react";
+import Link from "next/link";
+import { useEffect, useMemo, useState } from "react";
 
 function formatPaymentMethod(method: PaymentMethod | null): string {
   if (method === "bank") return "Ngân hàng";
@@ -49,7 +49,7 @@ function formatPaymentMethod(method: PaymentMethod | null): string {
 function getSplitTag(
   expense: ExpenseItem,
   memberMap: Map<string, RoomMember>,
-  totalMembers: number
+  totalMembers: number,
 ): string {
   const splits = expense.splits;
   if (splits.length === 0) return "Chưa chia";
@@ -74,7 +74,8 @@ function getSplitTag(
 
 function formatAuditAction(action: string): string {
   const lower = action.toLowerCase();
-  if (lower.includes("create") || lower.includes("insert")) return "Tạo khoản chi";
+  if (lower.includes("create") || lower.includes("insert"))
+    return "Tạo khoản chi";
   if (lower.includes("delete") || lower.includes("soft")) return "Đã xóa";
   if (lower.includes("update") || lower.includes("edit")) return "Cập nhật";
   return action;
@@ -97,7 +98,7 @@ export function RoomDashboard() {
   const [showPushPrompt, setShowPushPrompt] = useState(false);
   const [enablingPush, setEnablingPush] = useState(false);
   const [selectedExpense, setSelectedExpense] = useState<ExpenseItem | null>(
-    null
+    null,
   );
   const [payContext, setPayContext] = useState<{
     split: ExpenseSplit;
@@ -161,7 +162,7 @@ export function RoomDashboard() {
         netMap.set(exp.paid_by, (netMap.get(exp.paid_by) ?? 0) + split.amount);
         netMap.set(
           split.member_id,
-          (netMap.get(split.member_id) ?? 0) - split.amount
+          (netMap.get(split.member_id) ?? 0) - split.amount,
         );
       }
     }
@@ -176,9 +177,9 @@ export function RoomDashboard() {
           !(
             exp.splits.length > 0 &&
             exp.splits.every((s) => s.status === "confirmed")
-          )
+          ),
       ),
-    [expenses]
+    [expenses],
   );
 
   const myBalance = balancesByMember.get(currentMember.id) ?? 0;
@@ -223,13 +224,13 @@ export function RoomDashboard() {
 
   async function handleSplitAction(
     split: ExpenseSplit,
-    action: "confirm" | "reset"
+    action: "confirm" | "reset",
   ) {
     setActionSplitId(split.id);
     await optimisticUpdateSplitStatus(
       split.id,
       action,
-      split.payment_method ?? "cash"
+      split.payment_method ?? "cash",
     );
     setActionSplitId(null);
   }
@@ -255,7 +256,8 @@ export function RoomDashboard() {
             <ChevronDown className="h-4 w-4 shrink-0 text-slate-500 transition-transform group-hover:text-[#007AFF]" />
           </button>
           <p className="text-xs text-slate-500">
-            {members.filter((m) => !m.left_at).length} thành viên • Sổ chợ trực tuyến
+            {members.filter((m) => !m.left_at).length} thành viên • Sổ chợ trực
+            tuyến
           </p>
         </div>
         {currentMonthLabel && (
@@ -288,7 +290,7 @@ export function RoomDashboard() {
                 setEnablingPush(true);
                 setPushOptedOut(false);
                 const res = await subscribePushNotification(
-                  currentMember.user_id
+                  currentMember.user_id,
                 );
                 setEnablingPush(false);
                 if (res.ok) {
@@ -413,29 +415,25 @@ export function RoomDashboard() {
             <p className="mt-1 text-xs text-slate-500">
               {expenses.length > 0
                 ? "Các khoản đã hoàn tất được lưu tại Chốt sổ → Đã xong và Thống kê."
-                : "Bấm nút \"+ Thêm chi tiêu\" bên dưới để ghi món đầu tiên trong 3 giây."}
+                : 'Bấm nút "+ Thêm chi tiêu" bên dưới để ghi món đầu tiên trong 3 giây.'}
             </p>
           </div>
         ) : (
           <div className="space-y-3">
             {unsettledExpenses.map((expense) => {
               const payer = memberMap.get(expense.paid_by);
-              const splitTag = getSplitTag(
-                expense,
-                memberMap,
-                members.length
-              );
+              const splitTag = getSplitTag(expense, memberMap, members.length);
               const isMyExpense = expense.paid_by === currentMember.id;
 
               const totalSplitsCount = expense.splits.length;
               const confirmedCount = expense.splits.filter(
-                (s) => s.status === "confirmed"
+                (s) => s.status === "confirmed",
               ).length;
               const allSettled =
                 totalSplitsCount > 0 && confirmedCount === totalSplitsCount;
 
               const mySplit = expense.splits.find(
-                (s) => s.member_id === currentMember.id
+                (s) => s.member_id === currentMember.id,
               );
               const claimedSplits = isMyExpense
                 ? expense.splits.filter((s) => s.status === "claimed")
@@ -497,7 +495,7 @@ export function RoomDashboard() {
                         <Clock className="h-3 w-3" />
                         <span>
                           {formatShortDateTime(
-                            expense.spent_at || expense.created_at
+                            expense.spent_at || expense.created_at,
                           )}
                         </span>
                       </div>
@@ -560,8 +558,9 @@ export function RoomDashboard() {
                               <CheckCircle2 className="h-3.5 w-3.5" />
                             )}
                             <span>
-                              Xác nhận đã nhận từ {sender?.display_name ?? "bạn"}{" "}
-                              ({formatPaymentMethod(cs.payment_method)})
+                              Xác nhận đã nhận từ{" "}
+                              {sender?.display_name ?? "bạn"} (
+                              {formatPaymentMethod(cs.payment_method)})
                             </span>
                           </button>
                         );
@@ -594,10 +593,7 @@ export function RoomDashboard() {
       />
 
       {/* 3-Second Expense Bottom Sheet */}
-      <ExpenseSheet
-        open={sheetOpen}
-        onClose={() => setSheetOpen(false)}
-      />
+      <ExpenseSheet open={sheetOpen} onClose={() => setSheetOpen(false)} />
 
       {/* Payment Bottom Sheet */}
       <PaymentSheet
@@ -629,7 +625,7 @@ export function RoomDashboard() {
                   đã ứng •{" "}
                   {formatShortDateTime(
                     activeSelectedExpense.spent_at ||
-                      activeSelectedExpense.created_at
+                      activeSelectedExpense.created_at,
                   )}
                 </p>
               </div>
@@ -685,7 +681,8 @@ export function RoomDashboard() {
                           )}
                           {split.status === "claimed" && (
                             <span className="font-medium text-amber-600">
-                              Chờ duyệt ({formatPaymentMethod(split.payment_method)})
+                              Chờ duyệt (
+                              {formatPaymentMethod(split.payment_method)})
                             </span>
                           )}
                           {split.status === "unpaid" && (

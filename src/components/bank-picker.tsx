@@ -1,8 +1,8 @@
 "use client";
 
-import { useState, useMemo } from "react";
 import { VIETNAM_BANKS, getBankByBin } from "@/lib/banks";
-import { Landmark, ChevronDown, Search, Check, X } from "lucide-react";
+import { Check, ChevronDown, Landmark, Search, X } from "lucide-react";
+import { useMemo, useState } from "react";
 
 interface BankPickerProps {
   value: string;
@@ -24,7 +24,7 @@ export function BankPicker({ value, onChange, id }: BankPickerProps) {
         b.shortName.toLowerCase().includes(q) ||
         b.code.toLowerCase().includes(q) ||
         b.name.toLowerCase().includes(q) ||
-        b.bin.includes(q)
+        b.bin.includes(q),
     );
   }, [query]);
 
@@ -112,7 +112,9 @@ export function BankPicker({ value, onChange, id }: BankPickerProps) {
                 </p>
               ) : (
                 filteredBanks.map((bank) => {
-                  const isSelected = bank.bin === value;
+                  const isSelected = selectedBank
+                    ? bank.bin === selectedBank.bin
+                    : bank.bin === value;
                   return (
                     <button
                       key={bank.bin}

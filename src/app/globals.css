@@ -22,15 +22,13 @@ body {
 .app-backdrop {
   position: fixed;
   inset: 0;
-  width: 100%;
-  height: 100dvh;
   z-index: -1;
   pointer-events: none;
   background-color: #dde8f8;
   background-image:
-    radial-gradient(at 12% 10%, rgba(56, 189, 248, 0.38) 0px, transparent 48%),
-    radial-gradient(at 88% 14%, rgba(168, 85, 247, 0.26) 0px, transparent 46%),
-    radial-gradient(at 82% 58%, rgba(251, 113, 133, 0.22) 0px, transparent 48%),
+    radial-gradient(at 10% 26%, rgba(56, 189, 248, 0.34) 0px, transparent 50%),
+    radial-gradient(at 90% 28%, rgba(168, 85, 247, 0.24) 0px, transparent 48%),
+    radial-gradient(at 82% 62%, rgba(251, 113, 133, 0.22) 0px, transparent 48%),
     radial-gradient(at 18% 82%, rgba(45, 212, 191, 0.34) 0px, transparent 52%),
     radial-gradient(at 72% 92%, rgba(59, 130, 246, 0.28) 0px, transparent 50%);
 }

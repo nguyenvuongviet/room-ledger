@@ -1,9 +1,9 @@
-import { Suspense } from "react";
+import { createClient } from "@/lib/supabase/server";
+import { AlertCircle, Home, KeyRound } from "lucide-react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
-import { createClient } from "@/lib/supabase/server";
-import { AlertCircle, Home, KeyRound } from "lucide-react";
+import { Suspense } from "react";
 
 interface JoinPageProps {
   params: Promise<{ code: string }>;

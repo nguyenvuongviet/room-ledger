@@ -1,18 +1,18 @@
 "use client";
 
-import { Suspense, useState, type FormEvent } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import {
-  Wallet,
-  Mail,
-  Lock,
-  UserPlus,
+  ArrowRight,
   Eye,
   EyeOff,
   Loader2,
-  ArrowRight,
+  Lock,
+  Mail,
+  UserPlus,
+  Wallet,
 } from "lucide-react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useState, type FormEvent } from "react";
 
 type AuthTab = "login" | "register";
 
@@ -106,7 +106,7 @@ function LoginFormContent() {
           router.refresh();
         } else {
           setNotice(
-            "Tạo tài khoản thành công! Vui lòng kiểm tra email để xác nhận trước khi đăng nhập."
+            "Tạo tài khoản thành công! Vui lòng kiểm tra email để xác nhận trước khi đăng nhập.",
           );
           setTab("login");
         }

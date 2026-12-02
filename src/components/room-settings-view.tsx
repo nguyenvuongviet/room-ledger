@@ -3,9 +3,8 @@
 import { BankPicker } from "@/components/bank-picker";
 import { useRoomData } from "@/components/room-data-provider";
 import { RoomSwitcherSheet } from "@/components/room-switcher-sheet";
-import { getBankByBin } from "@/lib/banks";
+import { getBankByBinOrCode, isMoMoBin } from "@/lib/banks";
 import { formatVND } from "@/lib/format";
-import { createClient } from "@/lib/supabase/client";
 import {
   getCurrentSubscription,
   isIosBrowserNotStandalone,
@@ -14,6 +13,7 @@ import {
   subscribePushNotification,
   unsubscribePushNotification,
 } from "@/lib/push-client";
+import { createClient } from "@/lib/supabase/client";
 import {
   AlertCircle,
   AlertTriangle,
@@ -137,7 +137,7 @@ export function RoomSettingsView() {
     return { unsettledToPay: toPay, unsettledToCollect: toCollect };
   }, [expenses, currentMember.id]);
 
-  const isMoMoSelected = bankBin === "971025";
+  const isMoMoSelected = isMoMoBin(bankBin);
   const hasUnsettled = unsettledToPay > 0 || unsettledToCollect > 0;
 
   async function handleCopyInviteCode() {
@@ -500,7 +500,7 @@ export function RoomSettingsView() {
         <div className="divide-y divide-slate-100">
           {activeMembers.map((m) => {
             const hasBank = Boolean(m.bank_bin && m.bank_account_no);
-            const bank = getBankByBin(m.bank_bin);
+            const bank = getBankByBinOrCode(m.bank_bin);
             return (
               <div
                 key={m.id}

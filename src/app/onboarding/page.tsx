@@ -1,26 +1,26 @@
 "use client";
 
-import { Suspense, useEffect, useState, type FormEvent } from "react";
-import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
-import { createClient } from "@/lib/supabase/client";
 import { BankPicker } from "@/components/bank-picker";
+import { createClient } from "@/lib/supabase/client";
 import {
-  Home,
-  KeyRound,
-  User,
-  CreditCard,
-  Calendar,
-  Loader2,
   ArrowLeft,
   ArrowRight,
-  LogOut,
+  Calendar,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  CreditCard,
+  Home,
+  KeyRound,
+  Loader2,
+  LogOut,
+  User,
   UserPlus,
   X,
 } from "lucide-react";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useState, type FormEvent } from "react";
 
 type OnboardingTab = "create" | "join";
 
@@ -48,7 +48,7 @@ function OnboardingContent() {
   const invitedCodeParam = searchParams.get("code")?.trim().toUpperCase() ?? "";
   const tabParam = searchParams.get("tab");
   const [tab, setTab] = useState<OnboardingTab>(
-    invitedCodeParam || tabParam === "join" ? "join" : "create"
+    invitedCodeParam || tabParam === "join" ? "join" : "create",
   );
 
   const [hasActiveRoom, setHasActiveRoom] = useState(false);
@@ -75,7 +75,7 @@ function OnboardingContent() {
   }, []);
 
   const [inviteCode, setInviteCode] = useState(() =>
-    invitedCodeParam.slice(0, 6)
+    invitedCodeParam.slice(0, 6),
   );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -114,7 +114,9 @@ function OnboardingContent() {
       setDisplayName((prev) => prev || latestMember.display_name || "");
       setBankBin((prev) => prev || latestMember.bank_bin || "");
       setBankAccountNo((prev) => prev || latestMember.bank_account_no || "");
-      setBankAccountName((prev) => prev || latestMember.bank_account_name || "");
+      setBankAccountName(
+        (prev) => prev || latestMember.bank_account_name || "",
+      );
     }
     void loadExistingProfile();
     return () => {
@@ -160,7 +162,7 @@ function OnboardingContent() {
           cycleName.trim() ||
           formatCycleLabel(
             fallbackNow.getMonth() + 1,
-            fallbackNow.getFullYear()
+            fallbackNow.getFullYear(),
           );
 
         if (!trimmedRoom) {
@@ -178,11 +180,13 @@ function OnboardingContent() {
             p_bank_bin: pBankBin,
             p_bank_account_no: pBankAccountNo,
             p_bank_account_name: pBankAccountName,
-          }
+          },
         );
 
         if (rpcError) {
-          setError(rpcError.message || "Không thể tạo phòng. Vui lòng thử lại.");
+          setError(
+            rpcError.message || "Không thể tạo phòng. Vui lòng thử lại.",
+          );
           return;
         }
 
@@ -211,12 +215,12 @@ function OnboardingContent() {
             p_bank_bin: pBankBin,
             p_bank_account_no: pBankAccountNo,
             p_bank_account_name: pBankAccountName,
-          }
+          },
         );
 
         if (rpcError) {
           setError(
-            rpcError.message || "Mã mời không hợp lệ hoặc phòng không tồn tại."
+            rpcError.message || "Mã mời không hợp lệ hoặc phòng không tồn tại.",
           );
           return;
         }

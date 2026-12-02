@@ -1,6 +1,6 @@
+import { createClient } from "@/lib/supabase/server";
 import { NextResponse } from "next/server";
 import * as webpush from "web-push";
-import { createClient } from "@/lib/supabase/server";
 
 interface SendPushBody {
   roomId: string;
@@ -34,7 +34,7 @@ export async function POST(request: Request) {
   if (!publicKey || !privateKey) {
     return NextResponse.json(
       { error: "VAPID keys are not configured" },
-      { status: 503 }
+      { status: 503 },
     );
   }
 
@@ -63,13 +63,13 @@ export async function POST(request: Request) {
       p_room_id: payload.roomId,
       p_target_member_ids: payload.targetMemberIds,
       p_include_self: Boolean(payload.includeSelf),
-    }
+    },
   );
 
   if (rpcError) {
     return NextResponse.json(
       { error: rpcError.message || "Failed to fetch subscriptions" },
-      { status: 500 }
+      { status: 500 },
     );
   }
 
@@ -96,7 +96,7 @@ export async function POST(request: Request) {
               auth: sub.auth,
             },
           },
-          notificationPayload
+          notificationPayload,
         );
       } catch (err: unknown) {
         const statusCode =
@@ -111,7 +111,7 @@ export async function POST(request: Request) {
         }
         throw err;
       }
-    })
+    }),
   );
 
   const sent = results.filter((r) => r.status === "fulfilled").length;

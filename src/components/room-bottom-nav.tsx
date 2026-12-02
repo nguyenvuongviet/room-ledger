@@ -1,13 +1,8 @@
 "use client";
 
+import { ArrowLeftRight, BarChart3, ReceiptText, Settings } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import {
-  ReceiptText,
-  ArrowLeftRight,
-  BarChart3,
-  Settings,
-} from "lucide-react";
 
 interface RoomBottomNavProps {
   roomId: string;

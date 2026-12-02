@@ -1,23 +1,23 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
-import Link from "next/link";
 import { useRoomData } from "@/components/room-data-provider";
 import { formatVND } from "@/lib/format";
 import type { ExpenseItem } from "@/lib/types";
 import {
+  Calendar,
   ChevronLeft,
   ChevronRight,
-  TrendingUp,
-  TrendingDown,
-  ShoppingBasket,
-  Zap,
-  ShoppingBag,
   Package,
-  Calendar,
   Plus,
+  ShoppingBag,
+  ShoppingBasket,
+  TrendingDown,
+  TrendingUp,
   Users,
+  Zap,
 } from "lucide-react";
+import Link from "next/link";
+import { useEffect, useMemo, useState } from "react";
 
 interface YearMonth {
   year: number;
@@ -203,13 +203,13 @@ export function StatsView() {
 
   const activeExpenses = useMemo(
     () => expensesByMonth.get(getMonthKey(activeYM)) ?? [],
-    [expensesByMonth, activeYM]
+    [expensesByMonth, activeYM],
   );
 
   const prevYM = useMemo(() => shiftMonth(activeYM, -1), [activeYM]);
   const prevExpenses = useMemo(
     () => expensesByMonth.get(getMonthKey(prevYM)) ?? [],
-    [expensesByMonth, prevYM]
+    [expensesByMonth, prevYM],
   );
 
   // Hero metrics
@@ -243,7 +243,9 @@ export function StatsView() {
     }
 
     const delta =
-      prevTotal > 0 ? Math.round(((total - prevTotal) / prevTotal) * 100) : null;
+      prevTotal > 0
+        ? Math.round(((total - prevTotal) / prevTotal) * 100)
+        : null;
 
     const daysElapsed = isCurrentMonth
       ? Math.max(nowInfo?.day ?? 1, 1)
@@ -312,17 +314,14 @@ export function StatsView() {
     for (const exp of activeExpenses) {
       paidMap.set(
         exp.paid_by,
-        (paidMap.get(exp.paid_by) ?? 0) + exp.total_amount
+        (paidMap.get(exp.paid_by) ?? 0) + exp.total_amount,
       );
       for (const s of exp.splits) {
         usedMap.set(s.member_id, (usedMap.get(s.member_id) ?? 0) + s.amount);
       }
     }
 
-    const maxPaid = Math.max(
-      ...members.map((m) => paidMap.get(m.id) ?? 0),
-      1
-    );
+    const maxPaid = Math.max(...members.map((m) => paidMap.get(m.id) ?? 0), 1);
 
     return {
       rows: members
@@ -387,7 +386,10 @@ export function StatsView() {
               bar.ym.year === activeYM.year && bar.ym.month === activeYM.month;
             const heightPct =
               bar.total > 0
-                ? Math.max(Math.round((bar.total / sixMonthsTrend.maxVal) * 100), 12)
+                ? Math.max(
+                    Math.round((bar.total / sixMonthsTrend.maxVal) * 100),
+                    12,
+                  )
                 : 6;
 
             return (
