@@ -76,12 +76,12 @@ export const config = {
   matcher: [
     /*
      * Match all request paths except for:
+     * - api/ (API routes handle their own auth)
      * - _next/static (static files)
      * - _next/image (image optimization files)
-     * - favicon.ico (favicon file)
-     * - manifest.webmanifest (PWA manifest)
+     * - favicon.ico, sw.js, manifest.webmanifest
      * - common static image/font assets
      */
-    "/((?!_next/static|_next/image|favicon.ico|manifest\\.webmanifest|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|woff2?)$).*)",
+    "/((?!api/|_next/static|_next/image|favicon\\.ico|sw\\.js|manifest\\.webmanifest|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|woff2?)$).*)",
   ],
 };

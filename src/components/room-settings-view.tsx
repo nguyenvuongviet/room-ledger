@@ -1,29 +1,37 @@
 "use client";
 
-import { useState, useMemo, type FormEvent } from "react";
-import { useRouter } from "next/navigation";
-import { createClient } from "@/lib/supabase/client";
+import { BankPicker } from "@/components/bank-picker";
 import { useRoomData } from "@/components/room-data-provider";
 import { getBankByBin } from "@/lib/banks";
 import { formatVND } from "@/lib/format";
-import { BankPicker } from "@/components/bank-picker";
+import { createClient } from "@/lib/supabase/client";
 import {
-  Copy,
-  Check,
-  User,
-  CreditCard,
-  PlaneTakeoff,
-  Users,
-  LogOut,
-  DoorOpen,
-  Loader2,
-  Save,
-  CheckCircle2,
+  getCurrentSubscription,
+  isIosBrowserNotStandalone,
+  isPushSupported,
+  subscribePushNotification,
+  unsubscribePushNotification,
+} from "@/lib/push-client";
+import {
   AlertCircle,
   AlertTriangle,
-  X,
+  Bell,
+  Check,
+  CheckCircle2,
+  Copy,
+  CreditCard,
+  DoorOpen,
+  Loader2,
+  LogOut,
+  PlaneTakeoff,
+  Save,
+  Send,
   Share2,
+  Users,
+  X,
 } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 
 export function RoomSettingsView() {
   const router = useRouter();
@@ -37,18 +45,20 @@ export function RoomSettingsView() {
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
 
-  const [displayName, setDisplayName] = useState(currentMember.display_name);
-  const [bankBin, setBankBin] = useState(currentMember.bank_bin ?? "");
+  const [displayName, setDisplayName] = useState(
+    currentMember?.display_name ?? "",
+  );
+  const [bankBin, setBankBin] = useState(currentMember?.bank_bin ?? "");
   const [bankAccountNo, setBankAccountNo] = useState(
-    currentMember.bank_account_no ?? ""
+    currentMember?.bank_account_no ?? "",
   );
   const [bankAccountName, setBankAccountName] = useState(
-    currentMember.bank_account_name ?? ""
+    currentMember?.bank_account_name ?? "",
   );
 
-  const [isAway, setIsAway] = useState(currentMember.is_away);
+  const [isAway, setIsAway] = useState(currentMember?.is_away ?? false);
   const [awayUntil, setAwayUntil] = useState(
-    currentMember.away_until ? currentMember.away_until.slice(0, 10) : ""
+    currentMember?.away_until ? currentMember.away_until.slice(0, 10) : "",
   );
 
   const [saving, setSaving] = useState(false);
@@ -58,6 +68,40 @@ export function RoomSettingsView() {
   const [leaveModalOpen, setLeaveModalOpen] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [leaveError, setLeaveError] = useState<string | null>(null);
+
+  // Web Push notification states
+  const [pushSupported, setPushSupported] = useState(true);
+  const [iosNeedsInstall, setIosNeedsInstall] = useState(false);
+  const [pushDenied, setPushDenied] = useState(false);
+  const [pushEnabled, setPushEnabled] = useState(false);
+  const [pushLoading, setPushLoading] = useState(false);
+  const [pushTestStatus, setPushTestStatus] = useState<string | null>(null);
+  const [pushError, setPushError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    async function initPushState() {
+      const supported = isPushSupported();
+      const iosNotStandalone = isIosBrowserNotStandalone();
+      if (!active) return;
+
+      setPushSupported(supported);
+      setIosNeedsInstall(iosNotStandalone);
+
+      if (supported && "Notification" in window) {
+        setPushDenied(Notification.permission === "denied");
+      }
+
+      const sub = await getCurrentSubscription();
+      if (active) {
+        setPushEnabled(Boolean(sub));
+      }
+    }
+    void initPushState();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const { unsettledToPay, unsettledToCollect } = useMemo(() => {
     let toPay = 0;
@@ -164,6 +208,64 @@ export function RoomSettingsView() {
     }
   }
 
+  async function handleTogglePush() {
+    if (!currentMember?.user_id || pushLoading) return;
+    setPushError(null);
+    setPushTestStatus(null);
+    setPushLoading(true);
+
+    try {
+      if (pushEnabled) {
+        await unsubscribePushNotification(currentMember.user_id);
+        setPushEnabled(false);
+      } else {
+        const res = await subscribePushNotification(currentMember.user_id);
+        if (!res.ok) {
+          setPushError(res.error || "Không thể bật thông báo.");
+          if (typeof window !== "undefined" && "Notification" in window) {
+            setPushDenied(Notification.permission === "denied");
+          }
+          return;
+        }
+        setPushEnabled(true);
+        setPushDenied(false);
+      }
+    } finally {
+      setPushLoading(false);
+    }
+  }
+
+  async function handleSendTestPush() {
+    if (!currentMember) return;
+    setPushError(null);
+    setPushTestStatus("Đang gửi...");
+    try {
+      const res = await fetch("/api/push/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          roomId: room.id,
+          targetMemberIds: [currentMember.id],
+          includeSelf: true,
+          title: "Sổ trọ đã sẵn sàng!",
+          body: "Bạn sẽ nhận được thông báo ngay khi có khoản chi hoặc thanh toán mới.",
+          url: `/room/${room.id}/settings`,
+          tag: "so-tro-test",
+        }),
+      });
+      if (!res.ok) {
+        setPushTestStatus(null);
+        setPushError("Không thể gửi thông báo thử.");
+        return;
+      }
+      setPushTestStatus("Đã gửi thông báo thử!");
+      setTimeout(() => setPushTestStatus(null), 2500);
+    } catch {
+      setPushTestStatus(null);
+      setPushError("Có lỗi kết nối khi gửi thử.");
+    }
+  }
+
   async function handleLeaveRoom() {
     setLeaveError(null);
     setLeaving(true);
@@ -174,7 +276,9 @@ export function RoomSettingsView() {
       });
 
       if (error) {
-        setLeaveError(error.message || "Không thể rời phòng. Vui lòng thử lại.");
+        setLeaveError(
+          error.message || "Không thể rời phòng. Vui lòng thử lại.",
+        );
         return;
       }
 
@@ -278,6 +382,84 @@ export function RoomSettingsView() {
         </div>
       </section>
 
+      {/* Web Push Direct Notifications Card */}
+      <section className="glass-card p-5">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-[#007AFF]/12 text-[#007AFF]">
+              <Bell className="h-4.5 w-4.5" />
+            </div>
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">
+                Thông báo trực tiếp
+              </h2>
+              <p className="text-xs text-slate-500">
+                Nhận báo ngay khi có món mới hoặc xác nhận chuyển tiền
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={pushEnabled}
+            disabled={pushLoading || !pushSupported || iosNeedsInstall}
+            onClick={handleTogglePush}
+            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+              pushEnabled ? "bg-[#007AFF]" : "bg-slate-300"
+            }`}
+          >
+            <span
+              className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition-transform ${
+                pushEnabled ? "translate-x-5" : "translate-x-0.5"
+              }`}
+            />
+          </button>
+        </div>
+
+        {iosNeedsInstall && (
+          <div className="mt-3 rounded-2xl border border-sky-200/80 bg-sky-50/90 p-3 text-xs text-sky-900">
+            Trên iPhone, bấm nút <strong>Chia sẻ</strong> →{" "}
+            <strong>&lsquo;Thêm vào Màn hình chính&rsquo;</strong>, sau đó mở{" "}
+            <strong>&lsquo;Sổ trọ&rsquo;</strong> từ màn hình chính để bật thông
+            báo.
+          </div>
+        )}
+
+        {!iosNeedsInstall && pushDenied && (
+          <div className="mt-3 rounded-2xl border border-orange-200/80 bg-orange-50/90 p-3 text-xs text-orange-800">
+            Quyền thông báo đang bị chặn. Vui lòng mở{" "}
+            <strong>Cài đặt trình duyệt / Trang web</strong> và cho phép{" "}
+            <strong>Thông báo</strong> để bật lại.
+          </div>
+        )}
+
+        {!iosNeedsInstall && !pushSupported && (
+          <div className="mt-3 rounded-2xl border border-slate-200 bg-slate-100/80 p-3 text-xs text-slate-600">
+            Trình duyệt hiện tại chưa hỗ trợ Web Push Notification.
+          </div>
+        )}
+
+        {pushError && (
+          <div className="mt-3 rounded-2xl border border-orange-200 bg-orange-50 px-3 py-2 text-xs text-orange-700">
+            {pushError}
+          </div>
+        )}
+
+        {pushEnabled && (
+          <div className="mt-3 flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleSendTestPush}
+              className="flex flex-1 items-center justify-center gap-1.5 rounded-2xl border border-sky-200/80 bg-sky-50/90 px-3.5 py-2.5 text-xs font-semibold text-[#0066D6] transition-all duration-200 hover:bg-sky-100/90 active:scale-[0.97]"
+            >
+              <Send className="h-3.5 w-3.5" />
+              <span>{pushTestStatus || "Gửi thử thông báo ngay"}</span>
+            </button>
+          </div>
+        )}
+      </section>
+
       {/* My Profile & Away Mode Form */}
       <section className="glass-card p-5">
         <h2 className="mb-4 text-sm font-bold text-slate-900">
@@ -297,26 +479,6 @@ export function RoomSettingsView() {
         )}
 
         <form onSubmit={handleSaveProfile} className="space-y-4">
-          <div>
-            <label
-              htmlFor="settings-display-name"
-              className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-500"
-            >
-              Tên hiển thị
-            </label>
-            <div className="relative">
-              <User className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-              <input
-                id="settings-display-name"
-                type="text"
-                required
-                value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
-                className="glass-input w-full rounded-xl py-2.5 pl-10 pr-3.5 text-sm"
-              />
-            </div>
-          </div>
-
           <div>
             <label
               htmlFor="settings-bank"
@@ -340,8 +502,8 @@ export function RoomSettingsView() {
                 ? "Số điện thoại Ví MoMo"
                 : "Số tài khoản / SĐT MoMo"}
             </label>
-            <div className="relative">
-              <CreditCard className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <div className="group relative">
+              <CreditCard className="pointer-events-none absolute left-3.5 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-slate-600 transition-colors group-focus-within:text-[#007AFF]" />
               <input
                 id="settings-stk"
                 type="text"
@@ -369,9 +531,7 @@ export function RoomSettingsView() {
               id="settings-account-name"
               type="text"
               value={bankAccountName}
-              onChange={(e) =>
-                setBankAccountName(e.target.value.toUpperCase())
-              }
+              onChange={(e) => setBankAccountName(e.target.value.toUpperCase())}
               placeholder="VD: NGUYEN VAN A"
               className="glass-input w-full rounded-xl px-3.5 py-2.5 text-sm uppercase placeholder:normal-case placeholder:text-slate-400"
             />
@@ -543,7 +703,7 @@ export function RoomSettingsView() {
           onClick={() => setLeaveModalOpen(false)}
         >
           <div
-            className="liquid-glass-sheet w-full max-w-md rounded-t-[32px] p-5 sm:rounded-[32px]"
+            className="liquid-glass-sheet w-full max-w-md rounded-t-4xl p-5 sm:rounded-4xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="mb-3 flex items-center justify-between">

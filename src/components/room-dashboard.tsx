@@ -141,6 +141,18 @@ export function RoomDashboard() {
     return { totalRoomSpend: total, balancesByMember: netMap };
   }, [members, expenses]);
 
+  const unsettledExpenses = useMemo(
+    () =>
+      expenses.filter(
+        (exp) =>
+          !(
+            exp.splits.length > 0 &&
+            exp.splits.every((s) => s.status === "confirmed")
+          )
+      ),
+    [expenses]
+  );
+
   const myBalance = balancesByMember.get(currentMember.id) ?? 0;
   const isPositive = myBalance >= 0;
 
@@ -298,26 +310,29 @@ export function RoomDashboard() {
       <section>
         <div className="mb-3 flex items-center justify-between">
           <h2 className="text-sm font-bold text-slate-800">
-            Chi tiêu gần đây ({expenses.length})
+            Chi tiêu gần đây ({unsettledExpenses.length})
           </h2>
         </div>
 
-        {expenses.length === 0 ? (
+        {unsettledExpenses.length === 0 ? (
           <div className="glass-card flex flex-col items-center justify-center px-5 py-10 text-center">
             <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-sky-500/10 text-[#007AFF]">
               <ReceiptText className="h-6 w-6" />
             </div>
             <p className="text-sm font-semibold text-slate-800">
-              Chưa có khoản chi nào trong kỳ
+              {expenses.length > 0
+                ? "Tất cả khoản chi đã trả xong!"
+                : "Chưa có khoản chi nào trong kỳ"}
             </p>
             <p className="mt-1 text-xs text-slate-500">
-              Bấm nút &ldquo;+ Thêm chi tiêu&rdquo; bên dưới để ghi món đầu tiên
-              trong 3 giây.
+              {expenses.length > 0
+                ? "Các khoản đã hoàn tất được lưu tại Chốt sổ → Đã xong và Thống kê."
+                : "Bấm nút \"+ Thêm chi tiêu\" bên dưới để ghi món đầu tiên trong 3 giây."}
             </p>
           </div>
         ) : (
           <div className="space-y-3">
-            {expenses.map((expense) => {
+            {unsettledExpenses.map((expense) => {
               const payer = memberMap.get(expense.paid_by);
               const splitTag = getSplitTag(
                 expense,
@@ -424,7 +439,7 @@ export function RoomDashboard() {
                             toMember: payer,
                           })
                         }
-                        className="flex w-full items-center justify-center gap-1.5 rounded-2xl bg-gradient-to-b from-[#0A84FF] to-[#0066D6] px-3 py-2 text-xs font-semibold text-white shadow-md shadow-blue-500/20 transition-all duration-200 hover:brightness-105 active:scale-[0.97]"
+                        className="flex w-full items-center justify-center gap-1.5 rounded-2xl bg-linear-to-b from-[#0A84FF] to-[#0066D6] px-3 py-2 text-xs font-semibold text-white shadow-md shadow-blue-500/20 transition-all duration-200 hover:brightness-105 active:scale-[0.97]"
                       >
                         Trả {formatVND(mySplit.amount)}
                       </button>
@@ -479,7 +494,7 @@ export function RoomDashboard() {
         <button
           type="button"
           onClick={() => setSheetOpen(true)}
-          className="pointer-events-auto flex items-center gap-2 rounded-full bg-gradient-to-b from-[#0A84FF] to-[#0066D6] px-4 py-3 text-sm font-semibold text-white shadow-xl shadow-blue-500/30 transition-all duration-200 hover:brightness-105 active:scale-[0.97]"
+          className="pointer-events-auto flex items-center gap-2 rounded-full bg-linear-to-b from-[#0A84FF] to-[#0066D6] px-4 py-3 text-sm font-semibold text-white shadow-xl shadow-blue-500/30 transition-all duration-200 hover:brightness-105 active:scale-[0.97]"
         >
           <Plus className="h-5 w-5 stroke-[2.5]" />
           <span>Thêm chi tiêu</span>
@@ -508,7 +523,7 @@ export function RoomDashboard() {
           onClick={() => setSelectedExpense(null)}
         >
           <div
-            className="liquid-glass-sheet w-full max-w-md max-h-[85dvh] overflow-y-auto rounded-t-[32px] p-5 sm:rounded-[32px]"
+            className="liquid-glass-sheet w-full max-w-md max-h-[85dvh] overflow-y-auto rounded-t-4xl p-5 sm:rounded-4xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="mb-3 flex items-start justify-between gap-3">

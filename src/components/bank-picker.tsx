@@ -40,7 +40,7 @@ export function BankPicker({ value, onChange, id }: BankPickerProps) {
         className="flex w-full items-center justify-between rounded-xl border border-white/80 bg-white/75 py-2.5 pl-3 pr-3 text-left text-sm text-slate-900 shadow-2xs backdrop-blur-md transition-all duration-200 hover:bg-white focus:border-[#007AFF] focus:outline-none focus:ring-2 focus:ring-sky-500/20 active:scale-[0.99]"
       >
         <span className="flex min-w-0 items-center gap-2.5">
-          <Landmark className="h-4 w-4 shrink-0 text-slate-400" />
+          <Landmark className="h-4 w-4 shrink-0 text-slate-600" />
           {selectedBank ? (
             <span className="truncate font-medium text-slate-900">
               {selectedBank.shortName}{" "}
@@ -54,7 +54,7 @@ export function BankPicker({ value, onChange, id }: BankPickerProps) {
             </span>
           )}
         </span>
-        <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" />
+        <ChevronDown className="h-4 w-4 shrink-0 text-slate-600" />
       </button>
 
       {open && (
@@ -63,7 +63,7 @@ export function BankPicker({ value, onChange, id }: BankPickerProps) {
           onClick={() => setOpen(false)}
         >
           <div
-            className="liquid-glass-sheet flex w-full max-w-md max-h-[80dvh] flex-col rounded-t-[32px] p-4 sm:rounded-[32px]"
+            className="liquid-glass-sheet flex w-full max-w-md max-h-[80dvh] flex-col rounded-t-4xl p-4 sm:rounded-4xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="mb-3 flex items-center justify-between">
@@ -80,8 +80,8 @@ export function BankPicker({ value, onChange, id }: BankPickerProps) {
               </button>
             </div>
 
-            <div className="relative mb-3">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <div className="group relative mb-3">
+              <Search className="pointer-events-none absolute left-3 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-slate-600 transition-colors group-focus-within:text-[#007AFF]" />
               <input
                 type="text"
                 autoFocus

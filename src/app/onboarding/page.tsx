@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
-import { useRouter } from "next/navigation";
+import { Suspense, useEffect, useState, type FormEvent } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { BankPicker } from "@/components/bank-picker";
 import {
@@ -16,6 +16,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  UserPlus,
   X,
 } from "lucide-react";
 
@@ -39,9 +40,13 @@ function extractRoomId(data: unknown): string | null {
   return null;
 }
 
-export default function OnboardingPage() {
+function OnboardingContent() {
   const router = useRouter();
-  const [tab, setTab] = useState<OnboardingTab>("create");
+  const searchParams = useSearchParams();
+  const invitedCodeParam = searchParams.get("code")?.trim().toUpperCase() ?? "";
+  const [tab, setTab] = useState<OnboardingTab>(
+    invitedCodeParam ? "join" : "create"
+  );
 
   const [displayName, setDisplayName] = useState("");
   const [bankBin, setBankBin] = useState("");
@@ -64,9 +69,18 @@ export default function OnboardingPage() {
     setCycleName((prev) => prev || formatCycleLabel(m, y));
   }, []);
 
-  const [inviteCode, setInviteCode] = useState("");
+  const [inviteCode, setInviteCode] = useState(() =>
+    invitedCodeParam.slice(0, 6)
+  );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (invitedCodeParam) {
+      setTab("join");
+      setInviteCode(invitedCodeParam.slice(0, 6));
+    }
+  }, [invitedCodeParam]);
 
   async function handleLogout() {
     const supabase = createClient();
@@ -241,6 +255,16 @@ export default function OnboardingPage() {
           </button>
         </div>
 
+        {invitedCodeParam && tab === "join" && (
+          <div className="mb-4 flex items-center gap-2.5 rounded-2xl border border-sky-200/80 bg-sky-50/85 px-3.5 py-2.5 text-xs text-slate-700">
+            <UserPlus className="h-4 w-4 shrink-0 text-[#007AFF]" />
+            <p className="font-medium">
+              Bạn được mời vào phòng — Nhập tên hiển thị của bạn để tham gia
+              ngay.
+            </p>
+          </div>
+        )}
+
         {error && (
           <div className="mb-4 rounded-2xl border border-orange-200/80 bg-orange-50/90 px-3.5 py-2.5 text-sm text-orange-700">
             {error}
@@ -257,8 +281,8 @@ export default function OnboardingPage() {
                 >
                   Tên phòng
                 </label>
-                <div className="relative">
-                  <Home className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <div className="group relative">
+                  <Home className="pointer-events-none absolute left-3.5 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-slate-600 transition-colors group-focus-within:text-[#007AFF]" />
                   <input
                     id="roomName"
                     type="text"
@@ -279,8 +303,8 @@ export default function OnboardingPage() {
                   Kỳ chi tiêu đầu tiên
                 </label>
                 <div className="flex gap-2">
-                  <div className="relative flex-1">
-                    <Calendar className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <div className="group relative flex-1">
+                    <Calendar className="pointer-events-none absolute left-3.5 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-slate-600 transition-colors group-focus-within:text-[#007AFF]" />
                     <input
                       id="cycleName"
                       type="text"
@@ -309,8 +333,8 @@ export default function OnboardingPage() {
               >
                 Mã mời (6 ký tự)
               </label>
-              <div className="relative">
-                <KeyRound className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <div className="group relative">
+                <KeyRound className="pointer-events-none absolute left-3.5 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-slate-600 transition-colors group-focus-within:text-[#007AFF]" />
                 <input
                   id="inviteCode"
                   type="text"
@@ -332,8 +356,8 @@ export default function OnboardingPage() {
             >
               Tên hiển thị của bạn
             </label>
-            <div className="relative">
-              <User className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <div className="group relative">
+              <User className="pointer-events-none absolute left-3.5 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-slate-600 transition-colors group-focus-within:text-[#007AFF]" />
               <input
                 id="displayName"
                 type="text"
@@ -391,8 +415,8 @@ export default function OnboardingPage() {
                   >
                     Số tài khoản / SĐT MoMo
                   </label>
-                  <div className="relative">
-                    <CreditCard className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <div className="group relative">
+                    <CreditCard className="pointer-events-none absolute left-3 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-slate-600 transition-colors group-focus-within:text-[#007AFF]" />
                     <input
                       id="bankAccountNo"
                       type="text"
@@ -518,5 +542,13 @@ export default function OnboardingPage() {
         </div>
       )}
     </main>
+  );
+}
+
+export default function OnboardingPage() {
+  return (
+    <Suspense fallback={<div className="min-h-dvh" />}>
+      <OnboardingContent />
+    </Suspense>
   );
 }

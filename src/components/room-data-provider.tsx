@@ -11,6 +11,8 @@ import {
   type ReactNode,
 } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { triggerPushNotification } from "@/lib/push-client";
+import { formatVND } from "@/lib/format";
 import type {
   RoomInfo,
   RoomMember,
@@ -193,6 +195,17 @@ export function RoomDataProvider({
       const nowIso = new Date().toISOString();
       const prevExpenses = expenses;
 
+      let matchedExpense: ExpenseItem | undefined;
+      let matchedSplit: ExpenseSplit | undefined;
+      for (const exp of prevExpenses) {
+        const found = exp.splits.find((s) => s.id === splitId);
+        if (found) {
+          matchedExpense = exp;
+          matchedSplit = found;
+          break;
+        }
+      }
+
       setExpenses((curr) =>
         curr.map((exp) => ({
           ...exp,
@@ -236,13 +249,49 @@ export function RoomDataProvider({
           return { error: error.message || "Không thể cập nhật trạng thái." };
         }
 
+        if (matchedExpense && matchedSplit) {
+          const method = paymentMethod ?? matchedSplit.payment_method ?? "cash";
+          const methodLabel =
+            method === "bank"
+              ? "Ngân hàng"
+              : method === "momo"
+                ? "MoMo"
+                : "Tiền mặt";
+
+          if (
+            action === "claim" &&
+            matchedExpense.paid_by !== currentMember.id
+          ) {
+            triggerPushNotification({
+              roomId: room.id,
+              targetMemberIds: [matchedExpense.paid_by],
+              title: `${currentMember.display_name} báo đã thanh toán`,
+              body: `${formatVND(matchedSplit.amount)} (${methodLabel}) cho '${matchedExpense.title}' — Bấm xác nhận`,
+              url: `/room/${room.id}/settle`,
+              tag: `split-claim-${splitId}`,
+            });
+          } else if (
+            action === "confirm" &&
+            matchedSplit.member_id !== currentMember.id
+          ) {
+            triggerPushNotification({
+              roomId: room.id,
+              targetMemberIds: [matchedSplit.member_id],
+              title: `${currentMember.display_name} đã xác nhận nhận tiền`,
+              body: `Hoàn tất ${formatVND(matchedSplit.amount)} cho khoản '${matchedExpense.title}'`,
+              url: `/room/${room.id}/settle`,
+              tag: `split-confirm-${splitId}`,
+            });
+          }
+        }
+
         return { error: null };
       } catch {
         setExpenses(prevExpenses);
         return { error: "Có lỗi kết nối xảy ra." };
       }
     },
-    [expenses]
+    [expenses, currentMember.id, currentMember.display_name, room.id]
   );
 
   const optimisticUpdateMember = useCallback(
@@ -279,7 +328,7 @@ export function RoomDataProvider({
         return { error: "Có lỗi kết nối xảy ra." };
       }
     },
-    [expenses]
+    [expenses, currentMember.id, currentMember.display_name, room.id]
   );
 
   const value = useMemo<RoomDataContextValue>(

@@ -1,0 +1,693 @@
+-- ============================================================================
+-- ROOMLEDGER (SỔ TRỌ) — FULL DATABASE SCHEMA (COMPLETE BACKUP)
+-- Bao gồm:
+--   - 8 bảng (Rooms, Members, Cycles, Expenses, Splits, Transfers, Audit Logs, Push)
+--   - Indexes tối ưu truy vấn
+--   - Bảo mật RLS đầy đủ
+--   - 8 hàm RPC (Tạo/Vào/Rời phòng, Ghi chi tiêu, Thanh toán từng khoản, Chốt kỳ, Push)
+--   - Realtime (REPLICA IDENTITY FULL + Publication an toàn không trùng lặp)
+-- ============================================================================
+
+
+-- ==========================================
+-- 1. KHỞI TẠO CÁC BẢNG (SCHEMA)
+-- ==========================================
+
+-- 1.1. Phòng trọ (Workspace)
+CREATE TABLE public.rooms (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  name TEXT NOT NULL,
+  invite_code TEXT UNIQUE NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- 1.2. Thành viên trong phòng (hỗ trợ Away Mode & Soft Leave)
+CREATE TABLE public.room_members (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  room_id UUID NOT NULL REFERENCES public.rooms(id) ON DELETE CASCADE,
+  user_id UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+  display_name TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('admin', 'member')),
+  bank_bin TEXT,
+  bank_account_no TEXT,
+  bank_account_name TEXT,
+  is_away BOOLEAN NOT NULL DEFAULT false,
+  away_until DATE,
+  left_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE(room_id, user_id)
+);
+
+-- 1.3. Kỳ chốt sổ
+CREATE TABLE public.settlement_cycles (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  room_id UUID NOT NULL REFERENCES public.rooms(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'settling', 'closed')),
+  closed_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE UNIQUE INDEX idx_one_open_cycle_per_room
+  ON public.settlement_cycles (room_id)
+  WHERE status = 'open';
+
+-- 1.4. Khoản chi tiêu hằng ngày (soft-delete bằng deleted_at)
+CREATE TABLE public.expenses (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  room_id UUID NOT NULL REFERENCES public.rooms(id) ON DELETE CASCADE,
+  cycle_id UUID NOT NULL REFERENCES public.settlement_cycles(id) ON DELETE RESTRICT,
+  paid_by UUID NOT NULL REFERENCES public.room_members(id),
+  title TEXT NOT NULL,
+  total_amount INTEGER NOT NULL CHECK (total_amount > 0),
+  receipt_url TEXT,
+  spent_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  deleted_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- 1.5. Chi tiết chia tiền & trạng thái thanh toán theo từng khoản
+CREATE TABLE public.expense_splits (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  expense_id UUID NOT NULL REFERENCES public.expenses(id) ON DELETE CASCADE,
+  member_id UUID NOT NULL REFERENCES public.room_members(id),
+  amount INTEGER NOT NULL CHECK (amount >= 0),
+  status TEXT NOT NULL DEFAULT 'unpaid' CHECK (status IN ('unpaid', 'claimed', 'confirmed')),
+  payment_method TEXT CHECK (payment_method IN ('bank', 'momo', 'cash')),
+  paid_at TIMESTAMPTZ,
+  confirmed_at TIMESTAMPTZ,
+  UNIQUE(expense_id, member_id)
+);
+
+-- 1.6. Lệnh chuyển khoản chốt kỳ
+CREATE TABLE public.settlement_transfers (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  cycle_id UUID NOT NULL REFERENCES public.settlement_cycles(id) ON DELETE CASCADE,
+  from_member_id UUID NOT NULL REFERENCES public.room_members(id),
+  to_member_id UUID NOT NULL REFERENCES public.room_members(id),
+  amount INTEGER NOT NULL CHECK (amount > 0),
+  transfer_code TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'claimed', 'confirmed')),
+  proof_url TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- 1.7. Nhật ký chỉnh sửa minh bạch (Audit Log)
+CREATE TABLE public.expense_audit_logs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  expense_id UUID NOT NULL REFERENCES public.expenses(id) ON DELETE CASCADE,
+  actor_member_id UUID NOT NULL REFERENCES public.room_members(id),
+  action TEXT NOT NULL CHECK (action IN ('create', 'update', 'delete')),
+  old_data JSONB,
+  new_data JSONB,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- 1.8. Thiết bị đăng ký nhận thông báo đẩy (Web Push)
+CREATE TABLE public.push_subscriptions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  endpoint TEXT NOT NULL,
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  user_agent TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE(user_id, endpoint)
+);
+
+-- Indexes tối ưu truy vấn
+CREATE INDEX idx_room_members_user ON public.room_members(user_id);
+CREATE INDEX idx_expenses_room_cycle ON public.expenses(room_id, cycle_id) WHERE deleted_at IS NULL;
+CREATE INDEX idx_expense_splits_expense ON public.expense_splits(expense_id);
+CREATE INDEX idx_settlement_transfers_cycle ON public.settlement_transfers(cycle_id);
+CREATE INDEX idx_push_subscriptions_user ON public.push_subscriptions(user_id);
+
+
+-- ==========================================
+-- 2. HÀM HELPER & BẢO MẬT RLS
+-- ==========================================
+
+-- Chỉ tính là thành viên đang hoạt động khi left_at IS NULL
+CREATE OR REPLACE FUNCTION public.is_room_member(p_room_id UUID)
+RETURNS BOOLEAN
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = public
+STABLE
+AS $$
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.room_members
+    WHERE room_id = p_room_id
+      AND user_id = auth.uid()
+      AND left_at IS NULL
+  );
+$$;
+
+ALTER TABLE public.rooms ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.room_members ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.settlement_cycles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.expenses ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.expense_splits ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.settlement_transfers ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.expense_audit_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.push_subscriptions ENABLE ROW LEVEL SECURITY;
+
+-- ROOMS
+CREATE POLICY "Members can view their rooms"
+  ON public.rooms FOR SELECT
+  USING (public.is_room_member(id));
+
+CREATE POLICY "Members can update their rooms"
+  ON public.rooms FOR UPDATE
+  USING (public.is_room_member(id))
+  WITH CHECK (public.is_room_member(id));
+
+-- ROOM_MEMBERS
+CREATE POLICY "Members can view room roster"
+  ON public.room_members FOR SELECT
+  USING (public.is_room_member(room_id));
+
+CREATE POLICY "Members can update own profile"
+  ON public.room_members FOR UPDATE
+  USING (user_id = auth.uid())
+  WITH CHECK (user_id = auth.uid());
+
+-- SETTLEMENT_CYCLES
+CREATE POLICY "Members can view cycles"
+  ON public.settlement_cycles FOR SELECT
+  USING (public.is_room_member(room_id));
+
+-- EXPENSES
+CREATE POLICY "Members can view expenses"
+  ON public.expenses FOR SELECT
+  USING (public.is_room_member(room_id));
+
+CREATE POLICY "Members can insert expenses in open cycle"
+  ON public.expenses FOR INSERT
+  WITH CHECK (
+    public.is_room_member(room_id)
+    AND EXISTS (
+      SELECT 1 FROM public.settlement_cycles c
+      WHERE c.id = cycle_id AND c.room_id = room_id AND c.status = 'open'
+    )
+  );
+
+CREATE POLICY "Members can update expenses in open cycle"
+  ON public.expenses FOR UPDATE
+  USING (
+    public.is_room_member(room_id)
+    AND EXISTS (
+      SELECT 1 FROM public.settlement_cycles c
+      WHERE c.id = cycle_id AND c.room_id = room_id AND c.status = 'open'
+    )
+  );
+
+-- EXPENSE_SPLITS
+CREATE POLICY "Members can view splits"
+  ON public.expense_splits FOR SELECT
+  USING (
+    EXISTS (
+      SELECT 1 FROM public.expenses e
+      WHERE e.id = expense_id AND public.is_room_member(e.room_id)
+    )
+  );
+
+-- SETTLEMENT_TRANSFERS
+CREATE POLICY "Members can view transfers"
+  ON public.settlement_transfers FOR SELECT
+  USING (
+    EXISTS (
+      SELECT 1 FROM public.settlement_cycles c
+      WHERE c.id = cycle_id AND public.is_room_member(c.room_id)
+    )
+  );
+
+CREATE POLICY "Involved members can update transfer status"
+  ON public.settlement_transfers FOR UPDATE
+  USING (
+    EXISTS (
+      SELECT 1 FROM public.room_members m
+      WHERE m.user_id = auth.uid()
+        AND (m.id = from_member_id OR m.id = to_member_id)
+    )
+  );
+
+-- AUDIT LOGS
+CREATE POLICY "Members can view audit logs"
+  ON public.expense_audit_logs FOR SELECT
+  USING (
+    EXISTS (
+      SELECT 1 FROM public.expenses e
+      WHERE e.id = expense_id AND public.is_room_member(e.room_id)
+    )
+  );
+
+-- PUSH SUBSCRIPTIONS
+CREATE POLICY "Users manage own push subscriptions"
+  ON public.push_subscriptions FOR ALL
+  USING (user_id = auth.uid())
+  WITH CHECK (user_id = auth.uid());
+
+
+-- ==========================================
+-- 3. CÁC HÀM RPC (ATOMIC TRANSACTIONS)
+-- ==========================================
+
+-- 3.1. Tạo phòng mới + tự thêm chủ phòng + mở kỳ đầu tiên
+CREATE OR REPLACE FUNCTION public.create_room_with_owner(
+  p_room_name TEXT,
+  p_display_name TEXT,
+  p_cycle_name TEXT DEFAULT 'Kỳ 1',
+  p_bank_bin TEXT DEFAULT NULL,
+  p_bank_account_no TEXT DEFAULT NULL,
+  p_bank_account_name TEXT DEFAULT NULL
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_user_id UUID := auth.uid();
+  v_room_id UUID;
+  v_member_id UUID;
+  v_cycle_id UUID;
+  v_invite_code TEXT;
+BEGIN
+  IF v_user_id IS NULL THEN
+    RAISE EXCEPTION 'Unauthorized';
+  END IF;
+
+  v_invite_code := upper(substr(md5(gen_random_uuid()::text), 1, 6));
+
+  INSERT INTO public.rooms (name, invite_code)
+  VALUES (trim(p_room_name), v_invite_code)
+  RETURNING id INTO v_room_id;
+
+  INSERT INTO public.room_members (
+    room_id, user_id, display_name, role, bank_bin, bank_account_no, bank_account_name
+  )
+  VALUES (
+    v_room_id, v_user_id, trim(p_display_name), 'admin', p_bank_bin, p_bank_account_no, p_bank_account_name
+  )
+  RETURNING id INTO v_member_id;
+
+  INSERT INTO public.settlement_cycles (room_id, name, status)
+  VALUES (v_room_id, trim(p_cycle_name), 'open')
+  RETURNING id INTO v_cycle_id;
+
+  RETURN jsonb_build_object(
+    'room_id', v_room_id,
+    'invite_code', v_invite_code,
+    'member_id', v_member_id,
+    'cycle_id', v_cycle_id
+  );
+END;
+$$;
+
+-- 3.2. Tham gia phòng bằng mã mời (hỗ trợ kích hoạt lại nếu từng rời phòng)
+CREATE OR REPLACE FUNCTION public.join_room_by_code(
+  p_invite_code TEXT,
+  p_display_name TEXT,
+  p_bank_bin TEXT DEFAULT NULL,
+  p_bank_account_no TEXT DEFAULT NULL,
+  p_bank_account_name TEXT DEFAULT NULL
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_user_id UUID := auth.uid();
+  v_room_id UUID;
+  v_member_id UUID;
+BEGIN
+  IF v_user_id IS NULL THEN
+    RAISE EXCEPTION 'Unauthorized';
+  END IF;
+
+  SELECT id INTO v_room_id
+  FROM public.rooms
+  WHERE invite_code = upper(trim(p_invite_code));
+
+  IF v_room_id IS NULL THEN
+    RAISE EXCEPTION 'Không tìm thấy phòng với mã mời này';
+  END IF;
+
+  SELECT id INTO v_member_id
+  FROM public.room_members
+  WHERE room_id = v_room_id AND user_id = v_user_id;
+
+  IF v_member_id IS NULL THEN
+    INSERT INTO public.room_members (
+      room_id, user_id, display_name, role, bank_bin, bank_account_no, bank_account_name
+    )
+    VALUES (
+      v_room_id, v_user_id, trim(p_display_name), 'member', p_bank_bin, p_bank_account_no, p_bank_account_name
+    )
+    RETURNING id INTO v_member_id;
+  ELSE
+    UPDATE public.room_members
+    SET
+      left_at = NULL,
+      is_away = false,
+      display_name = COALESCE(NULLIF(trim(p_display_name), ''), display_name),
+      bank_bin = COALESCE(p_bank_bin, bank_bin),
+      bank_account_no = COALESCE(p_bank_account_no, bank_account_no),
+      bank_account_name = COALESCE(p_bank_account_name, bank_account_name)
+    WHERE id = v_member_id;
+  END IF;
+
+  RETURN jsonb_build_object('room_id', v_room_id, 'member_id', v_member_id);
+END;
+$$;
+
+-- 3.3. Rời phòng an toàn (soft-leave + tự chuyển quyền admin)
+CREATE OR REPLACE FUNCTION public.leave_room(p_room_id UUID)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_member RECORD;
+  v_next_admin_id UUID;
+BEGIN
+  SELECT id, role INTO v_member
+  FROM public.room_members
+  WHERE room_id = p_room_id
+    AND user_id = auth.uid()
+    AND left_at IS NULL;
+
+  IF v_member IS NULL THEN
+    RAISE EXCEPTION 'Bạn không còn là thành viên của phòng này';
+  END IF;
+
+  UPDATE public.room_members
+  SET left_at = now(), is_away = true, role = 'member'
+  WHERE id = v_member.id;
+
+  IF v_member.role = 'admin' THEN
+    SELECT id INTO v_next_admin_id
+    FROM public.room_members
+    WHERE room_id = p_room_id AND left_at IS NULL
+    ORDER BY created_at ASC
+    LIMIT 1;
+
+    IF v_next_admin_id IS NOT NULL THEN
+      UPDATE public.room_members SET role = 'admin' WHERE id = v_next_admin_id;
+    END IF;
+  END IF;
+
+  RETURN jsonb_build_object('left', true, 'room_id', p_room_id);
+END;
+$$;
+
+-- 3.4. Ghi chi tiêu + chia tiền (tự confirmed cho người ứng) + lưu Audit Log
+CREATE OR REPLACE FUNCTION public.create_expense_with_splits(
+  p_room_id UUID,
+  p_paid_by UUID,
+  p_title TEXT,
+  p_total_amount INTEGER,
+  p_splits JSONB,
+  p_receipt_url TEXT DEFAULT NULL,
+  p_spent_at TIMESTAMPTZ DEFAULT now()
+)
+RETURNS UUID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_actor_member_id UUID;
+  v_cycle_id UUID;
+  v_expense_id UUID;
+  v_splits_sum INTEGER;
+BEGIN
+  SELECT id INTO v_actor_member_id
+  FROM public.room_members
+  WHERE room_id = p_room_id AND user_id = auth.uid() AND left_at IS NULL;
+
+  IF v_actor_member_id IS NULL THEN
+    RAISE EXCEPTION 'Bạn không thuộc phòng này';
+  END IF;
+
+  SELECT id INTO v_cycle_id
+  FROM public.settlement_cycles
+  WHERE room_id = p_room_id AND status = 'open';
+
+  IF v_cycle_id IS NULL THEN
+    INSERT INTO public.settlement_cycles (room_id, name, status)
+    VALUES (p_room_id, 'Sổ chung', 'open')
+    RETURNING id INTO v_cycle_id;
+  END IF;
+
+  SELECT COALESCE(SUM((x->>'amount')::INTEGER), 0) INTO v_splits_sum
+  FROM jsonb_array_elements(p_splits) AS x;
+
+  IF p_total_amount <= 0 OR v_splits_sum <> p_total_amount THEN
+    RAISE EXCEPTION 'Tổng tiền chia (%) không khớp tổng hóa đơn (%)', v_splits_sum, p_total_amount;
+  END IF;
+
+  INSERT INTO public.expenses (room_id, cycle_id, paid_by, title, total_amount, receipt_url, spent_at)
+  VALUES (p_room_id, v_cycle_id, p_paid_by, trim(p_title), p_total_amount, p_receipt_url, p_spent_at)
+  RETURNING id INTO v_expense_id;
+
+  INSERT INTO public.expense_splits (expense_id, member_id, amount, status, confirmed_at)
+  SELECT
+    v_expense_id,
+    (x->>'member_id')::UUID,
+    (x->>'amount')::INTEGER,
+    CASE WHEN (x->>'member_id')::UUID = p_paid_by THEN 'confirmed' ELSE 'unpaid' END,
+    CASE WHEN (x->>'member_id')::UUID = p_paid_by THEN now() ELSE NULL END
+  FROM jsonb_array_elements(p_splits) AS x
+  WHERE (x->>'amount')::INTEGER > 0;
+
+  INSERT INTO public.expense_audit_logs (expense_id, actor_member_id, action, new_data)
+  VALUES (
+    v_expense_id,
+    v_actor_member_id,
+    'create',
+    jsonb_build_object(
+      'title', trim(p_title),
+      'total_amount', p_total_amount,
+      'paid_by', p_paid_by,
+      'splits', p_splits
+    )
+  );
+
+  RETURN v_expense_id;
+END;
+$$;
+
+-- 3.5. Cập nhật trạng thái thanh toán theo từng khoản (claim / confirm / reset)
+CREATE OR REPLACE FUNCTION public.update_split_payment_status(
+  p_split_id UUID,
+  p_action TEXT,
+  p_payment_method TEXT DEFAULT NULL
+)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_split RECORD;
+  v_actor_member_id UUID;
+BEGIN
+  SELECT s.*, e.room_id, e.paid_by
+  INTO v_split
+  FROM public.expense_splits s
+  JOIN public.expenses e ON e.id = s.expense_id
+  WHERE s.id = p_split_id AND e.deleted_at IS NULL;
+
+  IF v_split IS NULL THEN
+    RAISE EXCEPTION 'Không tìm thấy khoản chia này';
+  END IF;
+
+  SELECT id INTO v_actor_member_id
+  FROM public.room_members
+  WHERE room_id = v_split.room_id AND user_id = auth.uid();
+
+  IF v_actor_member_id IS NULL THEN
+    RAISE EXCEPTION 'Bạn không thuộc phòng này';
+  END IF;
+
+  IF p_action = 'claim' THEN
+    IF v_actor_member_id <> v_split.member_id THEN
+      RAISE EXCEPTION 'Chỉ người nợ khoản này mới có thể báo đã thanh toán';
+    END IF;
+    UPDATE public.expense_splits
+    SET
+      status = 'claimed',
+      payment_method = COALESCE(p_payment_method, 'bank'),
+      paid_at = now()
+    WHERE id = p_split_id;
+
+  ELSIF p_action = 'confirm' THEN
+    IF v_actor_member_id <> v_split.paid_by THEN
+      RAISE EXCEPTION 'Chỉ người ứng tiền mới có thể xác nhận đã nhận';
+    END IF;
+    UPDATE public.expense_splits
+    SET
+      status = 'confirmed',
+      payment_method = COALESCE(p_payment_method, payment_method, 'cash'),
+      confirmed_at = now()
+    WHERE id = p_split_id;
+
+  ELSIF p_action = 'reset' THEN
+    IF v_actor_member_id <> v_split.member_id AND v_actor_member_id <> v_split.paid_by THEN
+      RAISE EXCEPTION 'Không có quyền hoàn tác khoản này';
+    END IF;
+    UPDATE public.expense_splits
+    SET status = 'unpaid', payment_method = NULL, paid_at = NULL, confirmed_at = NULL
+    WHERE id = p_split_id;
+
+  ELSE
+    RAISE EXCEPTION 'Hành động không hợp lệ';
+  END IF;
+END;
+$$;
+
+-- 3.6. Chốt sổ kỳ & mở kỳ mới (dự phòng cho chế độ chốt kỳ)
+CREATE OR REPLACE FUNCTION public.close_cycle_and_open_next(
+  p_room_id UUID,
+  p_next_cycle_name TEXT,
+  p_transfers JSONB
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_old_cycle_id UUID;
+  v_new_cycle_id UUID;
+  v_has_transfers BOOLEAN;
+BEGIN
+  IF NOT public.is_room_member(p_room_id) THEN
+    RAISE EXCEPTION 'Bạn không thuộc phòng này';
+  END IF;
+
+  SELECT id INTO v_old_cycle_id
+  FROM public.settlement_cycles
+  WHERE room_id = p_room_id AND status = 'open'
+  FOR UPDATE;
+
+  IF v_old_cycle_id IS NULL THEN
+    RAISE EXCEPTION 'Không tìm thấy kỳ đang mở để chốt sổ';
+  END IF;
+
+  v_has_transfers := (p_transfers IS NOT NULL AND jsonb_array_length(p_transfers) > 0);
+
+  UPDATE public.settlement_cycles
+  SET
+    status = CASE WHEN v_has_transfers THEN 'settling' ELSE 'closed' END,
+    closed_at = now()
+  WHERE id = v_old_cycle_id;
+
+  IF v_has_transfers THEN
+    INSERT INTO public.settlement_transfers (
+      cycle_id, from_member_id, to_member_id, amount, transfer_code
+    )
+    SELECT
+      v_old_cycle_id,
+      (t->>'from_member_id')::UUID,
+      (t->>'to_member_id')::UUID,
+      (t->>'amount')::INTEGER,
+      t->>'transfer_code'
+    FROM jsonb_array_elements(p_transfers) AS t;
+  END IF;
+
+  INSERT INTO public.settlement_cycles (room_id, name, status)
+  VALUES (p_room_id, trim(p_next_cycle_name), 'open')
+  RETURNING id INTO v_new_cycle_id;
+
+  RETURN jsonb_build_object(
+    'closed_cycle_id', v_old_cycle_id,
+    'new_cycle_id', v_new_cycle_id
+  );
+END;
+$$;
+
+-- 3.7. Lấy danh sách thiết bị đích nhận Web Push trong cùng phòng
+CREATE OR REPLACE FUNCTION public.get_room_push_subscriptions(
+  p_room_id UUID,
+  p_target_member_ids UUID[],
+  p_include_self BOOLEAN DEFAULT false
+)
+RETURNS TABLE (
+  endpoint TEXT,
+  p256dh TEXT,
+  auth TEXT
+)
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = public
+STABLE
+AS $$
+  SELECT DISTINCT ps.endpoint, ps.p256dh, ps.auth
+  FROM public.push_subscriptions ps
+  JOIN public.room_members rm ON rm.user_id = ps.user_id
+  WHERE public.is_room_member(p_room_id)
+    AND rm.room_id = p_room_id
+    AND rm.left_at IS NULL
+    AND rm.id = ANY(p_target_member_ids)
+    AND (p_include_self OR rm.user_id <> auth.uid());
+$$;
+
+-- 3.8. Tự dọn thiết bị Push đã tắt quyền hoặc hết hạn (HTTP 404/410)
+CREATE OR REPLACE FUNCTION public.remove_expired_push_subscription(p_endpoint TEXT)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  IF auth.uid() IS NULL THEN
+    RAISE EXCEPTION 'Unauthorized';
+  END IF;
+
+  DELETE FROM public.push_subscriptions
+  WHERE endpoint = p_endpoint;
+END;
+$$;
+
+
+-- ==========================================
+-- 4. CẤU HÌNH REALTIME ĐỒNG BỘ HAI CHIỀU
+-- ==========================================
+
+-- Bật REPLICA IDENTITY FULL để nhận đầy đủ sự kiện UPDATE/DELETE kèm RLS
+ALTER TABLE public.rooms REPLICA IDENTITY FULL;
+ALTER TABLE public.room_members REPLICA IDENTITY FULL;
+ALTER TABLE public.expenses REPLICA IDENTITY FULL;
+ALTER TABLE public.expense_splits REPLICA IDENTITY FULL;
+ALTER TABLE public.settlement_transfers REPLICA IDENTITY FULL;
+
+-- Thêm các bảng vào publication supabase_realtime (chống trùng lặp)
+DO $$
+DECLARE
+  t TEXT;
+BEGIN
+  FOREACH t IN ARRAY ARRAY[
+    'rooms',
+    'room_members',
+    'expenses',
+    'expense_splits',
+    'settlement_transfers'
+  ]
+  LOOP
+    IF NOT EXISTS (
+      SELECT 1
+      FROM pg_publication_tables
+      WHERE pubname = 'supabase_realtime'
+        AND schemaname = 'public'
+        AND tablename = t
+    ) THEN
+      EXECUTE format('ALTER PUBLICATION supabase_realtime ADD TABLE public.%I', t);
+    END IF;
+  END LOOP;
+END $$;

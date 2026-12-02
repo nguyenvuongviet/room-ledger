@@ -3,6 +3,7 @@
 import { useState, useEffect, useMemo, type FormEvent } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useRoomData } from "@/components/room-data-provider";
+import { triggerPushNotification } from "@/lib/push-client";
 import { splitAmountEqually } from "@/lib/settlement";
 import { formatVND, formatDotNumber, parseDigits } from "@/lib/format";
 import { X, Check, Loader2, Users, SlidersHorizontal } from "lucide-react";
@@ -136,6 +137,21 @@ export function ExpenseSheet({ open, onClose }: ExpenseSheetProps) {
           rpcError.message || "Không thể lưu khoản chi. Vui lòng thử lại."
         );
         return;
+      }
+
+      const targetMemberIds = pSplits
+        .map((s) => s.member_id)
+        .filter((id) => id !== currentMemberId);
+
+      if (targetMemberIds.length > 0) {
+        triggerPushNotification({
+          roomId,
+          targetMemberIds,
+          title: `${currentMember.display_name} vừa ghi khoản chi mới`,
+          body: `${title.trim()} (${formatVND(Math.round(totalAmount))}) — Bấm xem phần chia của bạn`,
+          url: `/room/${roomId}`,
+          tag: `expense-new-${roomId}`,
+        });
       }
 
       onClose();

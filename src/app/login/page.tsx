@@ -7,7 +7,6 @@ import {
   Wallet,
   Mail,
   Lock,
-  User,
   UserPlus,
   Eye,
   EyeOff,
@@ -49,7 +48,6 @@ function LoginFormContent() {
   const isInviteRedirect = Boolean(safeNext?.startsWith("/join/"));
 
   const [tab, setTab] = useState<AuthTab>("login");
-  const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -63,22 +61,15 @@ function LoginFormContent() {
     setNotice(null);
 
     const trimmedEmail = email.trim();
-    const trimmedName = displayName.trim();
 
     if (!trimmedEmail || !password) {
       setError("Vui lòng nhập đầy đủ email và mật khẩu.");
       return;
     }
 
-    if (tab === "register") {
-      if (!trimmedName) {
-        setError("Vui lòng nhập tên hiển thị của bạn.");
-        return;
-      }
-      if (password.length < 6) {
-        setError("Mật khẩu phải có ít nhất 6 ký tự.");
-        return;
-      }
+    if (tab === "register" && password.length < 6) {
+      setError("Mật khẩu phải có ít nhất 6 ký tự.");
+      return;
     }
 
     setLoading(true);
@@ -103,11 +94,6 @@ function LoginFormContent() {
         const { data, error: signUpError } = await supabase.auth.signUp({
           email: trimmedEmail,
           password,
-          options: {
-            data: {
-              display_name: trimmedName,
-            },
-          },
         });
 
         if (signUpError) {
@@ -209,29 +195,6 @@ function LoginFormContent() {
           )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
-            {tab === "register" && (
-              <div>
-                <label
-                  htmlFor="displayName"
-                  className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-500"
-                >
-                  Tên hiển thị
-                </label>
-                <div className="relative">
-                  <User className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                  <input
-                    id="displayName"
-                    type="text"
-                    required
-                    value={displayName}
-                    onChange={(e) => setDisplayName(e.target.value)}
-                    placeholder="VD: An, Bình, Minh..."
-                    className="glass-input w-full rounded-xl py-2.5 pl-10 pr-3.5 text-sm placeholder:text-slate-400"
-                  />
-                </div>
-              </div>
-            )}
-
             <div>
               <label
                 htmlFor="email"
@@ -239,8 +202,8 @@ function LoginFormContent() {
               >
                 Email
               </label>
-              <div className="relative">
-                <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <div className="group relative">
+                <Mail className="pointer-events-none absolute left-3.5 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-slate-600 transition-colors group-focus-within:text-[#007AFF]" />
                 <input
                   id="email"
                   type="email"
@@ -261,8 +224,8 @@ function LoginFormContent() {
               >
                 Mật khẩu
               </label>
-              <div className="relative">
-                <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <div className="group relative">
+                <Lock className="pointer-events-none absolute left-3.5 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-slate-600 transition-colors group-focus-within:text-[#007AFF]" />
                 <input
                   id="password"
                   type={showPassword ? "text" : "password"}
@@ -280,7 +243,7 @@ function LoginFormContent() {
                   type="button"
                   onClick={() => setShowPassword((prev) => !prev)}
                   aria-label={showPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                  className="absolute right-3 top-1/2 z-10 -translate-y-1/2 text-slate-600 hover:text-slate-900"
                 >
                   {showPassword ? (
                     <EyeOff className="h-4 w-4" />

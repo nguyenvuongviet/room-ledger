@@ -121,6 +121,8 @@ async function RoomLayoutGuard({ children, params }: RoomLayoutProps) {
   );
 }
 
+export const instant = false;
+
 export default function RoomLayout({ children, params }: RoomLayoutProps) {
   return (
     <Suspense fallback={<RoomLayoutFallback />}>
