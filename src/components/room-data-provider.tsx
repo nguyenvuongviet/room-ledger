@@ -10,6 +10,7 @@ import {
   useRef,
   type ReactNode,
 } from "react";
+import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { triggerPushNotification } from "@/lib/push-client";
 import { formatVND } from "@/lib/format";
@@ -40,6 +41,7 @@ interface RoomDataContextValue {
   currentMember: RoomMember;
   expenses: ExpenseItem[];
   refreshRoomData: () => Promise<void>;
+  optimisticUpdateRoom: (patch: Partial<RoomInfo>) => void;
   optimisticUpdateSplitStatus: (
     splitId: string,
     action: "claim" | "confirm" | "reset",
@@ -72,10 +74,16 @@ export function RoomDataProvider({
   initialData: RoomInitialData;
   children: ReactNode;
 }) {
-  const [room] = useState<RoomInfo>(initialData.room);
+  const router = useRouter();
+  const [room, setRoom] = useState<RoomInfo>(initialData.room);
   const [members, setMembers] = useState<RoomMember[]>(initialData.members);
   const [expenses, setExpenses] = useState<ExpenseItem[]>(initialData.expenses);
+  const [realtimeRetryKey, setRealtimeRetryKey] = useState(0);
+
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastSyncRef = useRef<number>(0);
+  const hasSubscribedOnceRef = useRef(false);
 
   const activeMembers = useMemo(
     () => members.filter((m) => !m.left_at),
@@ -90,25 +98,36 @@ export function RoomDataProvider({
   );
 
   const refreshRoomData = useCallback(async () => {
+    lastSyncRef.current = Date.now();
     const supabase = createClient();
-    const [{ data: membersData }, { data: expensesData }] = await Promise.all([
-      supabase
-        .from("room_members")
-        .select(
-          "id, room_id, user_id, display_name, role, is_away, away_until, bank_bin, bank_account_no, bank_account_name, left_at, created_at"
-        )
-        .eq("room_id", room.id)
-        .order("created_at", { ascending: true }),
-      supabase
-        .from("expenses")
-        .select(
-          "id, room_id, cycle_id, paid_by, title, total_amount, receipt_url, spent_at, deleted_at, created_at, expense_splits(id, expense_id, member_id, amount, status, payment_method, paid_at, confirmed_at)"
-        )
-        .eq("room_id", room.id)
-        .is("deleted_at", null)
-        .order("spent_at", { ascending: false })
-        .order("created_at", { ascending: false }),
-    ]);
+    const [{ data: roomData }, { data: membersData }, { data: expensesData }] =
+      await Promise.all([
+        supabase
+          .from("rooms")
+          .select("id, name, invite_code")
+          .eq("id", room.id)
+          .maybeSingle(),
+        supabase
+          .from("room_members")
+          .select(
+            "id, room_id, user_id, display_name, role, is_away, away_until, bank_bin, bank_account_no, bank_account_name, left_at, created_at"
+          )
+          .eq("room_id", room.id)
+          .order("created_at", { ascending: true }),
+        supabase
+          .from("expenses")
+          .select(
+            "id, room_id, cycle_id, paid_by, title, total_amount, receipt_url, spent_at, deleted_at, created_at, expense_splits(id, expense_id, member_id, amount, status, payment_method, paid_at, confirmed_at)"
+          )
+          .eq("room_id", room.id)
+          .is("deleted_at", null)
+          .order("spent_at", { ascending: false })
+          .order("created_at", { ascending: false }),
+      ]);
+
+    if (roomData) {
+      setRoom(roomData as RoomInfo);
+    }
 
     if (membersData) {
       setMembers(membersData as RoomMember[]);
@@ -125,7 +144,7 @@ export function RoomDataProvider({
     }
   }, [room.id]);
 
-  // Single shared Supabase Realtime channel with ~200ms debounce
+  // 1. Single shared Supabase Realtime channel (4 tables, no filter on expense_splits)
   useEffect(() => {
     const supabase = createClient();
 
@@ -135,11 +154,11 @@ export function RoomDataProvider({
       }
       debounceTimerRef.current = setTimeout(() => {
         void refreshRoomData();
-      }, 200);
+      }, 150);
     }
 
     const channel = supabase
-      .channel(`room-shared-${room.id}`)
+      .channel(`room-realtime-${room.id}`)
       .on(
         "postgres_changes",
         {
@@ -147,6 +166,15 @@ export function RoomDataProvider({
           schema: "public",
           table: "expenses",
           filter: `room_id=eq.${room.id}`,
+        },
+        scheduleRefresh
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "expense_splits",
         },
         scheduleRefresh
       )
@@ -163,21 +191,83 @@ export function RoomDataProvider({
       .on(
         "postgres_changes",
         {
-          event: "*",
+          event: "UPDATE",
           schema: "public",
-          table: "expense_splits",
+          table: "rooms",
+          filter: `id=eq.${room.id}`,
         },
         scheduleRefresh
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === "SUBSCRIBED") {
+          if (hasSubscribedOnceRef.current) {
+            void refreshRoomData();
+          }
+          hasSubscribedOnceRef.current = true;
+        } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          if (retryTimerRef.current) {
+            clearTimeout(retryTimerRef.current);
+          }
+          retryTimerRef.current = setTimeout(() => {
+            setRealtimeRetryKey((k) => k + 1);
+          }, 2000);
+        }
+      });
 
     return () => {
       if (debounceTimerRef.current) {
         clearTimeout(debounceTimerRef.current);
       }
+      if (retryTimerRef.current) {
+        clearTimeout(retryTimerRef.current);
+      }
       supabase.removeChannel(channel);
     };
-  }, [room.id, refreshRoomData]);
+  }, [room.id, refreshRoomData, realtimeRetryKey]);
+
+  // 2. Auto-sync when returning to app (visibilitychange, focus, online) with 1s throttle
+  useEffect(() => {
+    function handleResumeSync() {
+      if (document.visibilityState === "hidden") return;
+      const now = Date.now();
+      if (now - lastSyncRef.current < 1000) return;
+      void refreshRoomData();
+    }
+
+    document.addEventListener("visibilitychange", handleResumeSync);
+    window.addEventListener("focus", handleResumeSync);
+    window.addEventListener("online", handleResumeSync);
+
+    return () => {
+      document.removeEventListener("visibilitychange", handleResumeSync);
+      window.removeEventListener("focus", handleResumeSync);
+      window.removeEventListener("online", handleResumeSync);
+    };
+  }, [refreshRoomData]);
+
+  // 3. Listen to Service Worker PUSH_NAVIGATE messages (especially for iOS PWA)
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
+      return;
+    }
+
+    function handleSwMessage(event: MessageEvent) {
+      const data = event.data as { type?: string; url?: string } | null;
+      if (data?.type === "PUSH_NAVIGATE" && data.url) {
+        void refreshRoomData();
+        router.push(data.url);
+      }
+    }
+
+    navigator.serviceWorker.addEventListener("message", handleSwMessage);
+    return () => {
+      navigator.serviceWorker.removeEventListener("message", handleSwMessage);
+    };
+  }, [refreshRoomData, router]);
+
+  const optimisticUpdateRoom = useCallback((patch: Partial<RoomInfo>) => {
+    setRoom((curr) => ({ ...curr, ...patch }));
+  }, []);
 
   const optimisticUpdateSplitStatus = useCallback(
     async (
@@ -267,7 +357,7 @@ export function RoomDataProvider({
               targetMemberIds: [matchedExpense.paid_by],
               title: `${currentMember.display_name} báo đã thanh toán`,
               body: `${formatVND(matchedSplit.amount)} (${methodLabel}) cho '${matchedExpense.title}' — Bấm xác nhận`,
-              url: `/room/${room.id}/settle`,
+              url: `/room/${room.id}/settle?tab=receive`,
               tag: `split-claim-${splitId}`,
             });
           } else if (
@@ -279,19 +369,26 @@ export function RoomDataProvider({
               targetMemberIds: [matchedSplit.member_id],
               title: `${currentMember.display_name} đã xác nhận nhận tiền`,
               body: `Hoàn tất ${formatVND(matchedSplit.amount)} cho khoản '${matchedExpense.title}'`,
-              url: `/room/${room.id}/settle`,
+              url: `/room/${room.id}/settle?tab=done`,
               tag: `split-confirm-${splitId}`,
             });
           }
         }
 
+        void refreshRoomData();
         return { error: null };
       } catch {
         setExpenses(prevExpenses);
         return { error: "Có lỗi kết nối xảy ra." };
       }
     },
-    [expenses, currentMember.id, currentMember.display_name, room.id]
+    [
+      expenses,
+      currentMember.id,
+      currentMember.display_name,
+      room.id,
+      refreshRoomData,
+    ]
   );
 
   const optimisticUpdateMember = useCallback(
@@ -322,13 +419,14 @@ export function RoomDataProvider({
           return { error: error.message || "Không thể xóa khoản chi này." };
         }
 
+        void refreshRoomData();
         return { error: null };
       } catch {
         setExpenses(prevExpenses);
         return { error: "Có lỗi kết nối xảy ra." };
       }
     },
-    [expenses, currentMember.id, currentMember.display_name, room.id]
+    [expenses, refreshRoomData]
   );
 
   const value = useMemo<RoomDataContextValue>(
@@ -339,6 +437,7 @@ export function RoomDataProvider({
       currentMember,
       expenses,
       refreshRoomData,
+      optimisticUpdateRoom,
       optimisticUpdateSplitStatus,
       optimisticUpdateMember,
       optimisticDeleteExpense,
@@ -350,6 +449,7 @@ export function RoomDataProvider({
       currentMember,
       expenses,
       refreshRoomData,
+      optimisticUpdateRoom,
       optimisticUpdateSplitStatus,
       optimisticUpdateMember,
       optimisticDeleteExpense,

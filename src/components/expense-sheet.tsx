@@ -154,8 +154,8 @@ export function ExpenseSheet({ open, onClose }: ExpenseSheetProps) {
         });
       }
 
+      await refreshRoomData();
       onClose();
-      void refreshRoomData();
     } catch {
       setError("Có lỗi kết nối xảy ra. Vui lòng thử lại.");
     } finally {

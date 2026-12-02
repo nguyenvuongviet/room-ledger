@@ -7,8 +7,8 @@ export default function manifest(): MetadataRoute.Manifest {
     description: "Ghi chợ 3 giây, chốt sổ 1 chạm — Quản lý chi tiêu phòng trọ",
     start_url: "/",
     display: "standalone",
-    background_color: "#f4f7fb",
-    theme_color: "#007AFF",
+    background_color: "#dde8f8",
+    theme_color: "#dde8f8",
     orientation: "portrait",
     icons: [
       {

@@ -44,28 +44,33 @@ self.addEventListener("push", (event) => {
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const targetPath = (event.notification.data && event.notification.data.url) || "/";
+  const origin = self.location.origin;
+  const targetUrl = new URL(targetPath, origin).href;
 
   event.waitUntil(
-    self.clients
-      .matchAll({ type: "window", includeUncontrolled: true })
-      .then((clientList) => {
-        const origin = self.location.origin;
-        const targetUrl = new URL(targetPath, origin).href;
+    (async () => {
+      const clientList = await self.clients.matchAll({
+        type: "window",
+        includeUncontrolled: true,
+      });
 
-        for (const client of clientList) {
-          if (client.url.startsWith(origin) && "focus" in client) {
-            return client.focus().then((focused) => {
-              if (focused && "navigate" in focused) {
-                return focused.navigate(targetUrl);
-              }
-              return focused;
-            });
+      for (const windowClient of clientList) {
+        if (windowClient.url.startsWith(origin) && "focus" in windowClient) {
+          await windowClient.focus();
+          if ("navigate" in windowClient) {
+            await windowClient.navigate(targetUrl).catch(() => {});
           }
+          windowClient.postMessage({
+            type: "PUSH_NAVIGATE",
+            url: targetPath,
+          });
+          return;
         }
+      }
 
-        if (self.clients.openWindow) {
-          return self.clients.openWindow(targetUrl);
-        }
-      })
+      if (self.clients.openWindow) {
+        await self.clients.openWindow(targetUrl);
+      }
+    })()
   );
 });

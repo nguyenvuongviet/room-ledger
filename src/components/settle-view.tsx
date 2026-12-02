@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { Suspense, useEffect, useState, useMemo } from "react";
+import { usePathname, useSearchParams } from "next/navigation";
 import { useRoomData } from "@/components/room-data-provider";
 import { formatVND, formatShortDateTime } from "@/lib/format";
 import { PaymentSheet } from "@/components/payment-sheet";
@@ -18,7 +19,13 @@ import {
   BadgeCheck,
 } from "lucide-react";
 
-type SettleTab = "to_pay" | "to_collect" | "done";
+type SettleTab = "pay" | "receive" | "done";
+
+function parseSettleTab(raw: string | null): SettleTab {
+  if (raw === "receive") return "receive";
+  if (raw === "done") return "done";
+  return "pay";
+}
 
 interface SplitItemView {
   split: ExpenseSplit;
@@ -32,10 +39,27 @@ function formatMethodLabel(method: PaymentMethod | null): string {
   return "Chuyển khoản";
 }
 
-export function SettleView() {
+function SettleViewContent() {
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const tabParam = searchParams.get("tab");
+
   const { members, currentMember, expenses, optimisticUpdateSplitStatus } =
     useRoomData();
-  const [tab, setTab] = useState<SettleTab>("to_pay");
+  const [tab, setTab] = useState<SettleTab>(() => parseSettleTab(tabParam));
+
+  useEffect(() => {
+    if (tabParam === "pay" || tabParam === "receive" || tabParam === "done") {
+      setTab(tabParam);
+    }
+  }, [tabParam]);
+
+  function handleSelectTab(nextTab: SettleTab) {
+    setTab(nextTab);
+    if (typeof window !== "undefined") {
+      window.history.replaceState(null, "", `${pathname}?tab=${nextTab}`);
+    }
+  }
   const [payContext, setPayContext] = useState<{
     split: ExpenseSplit;
     expenseTitle: string;
@@ -146,9 +170,9 @@ export function SettleView() {
       <div className="liquid-glass-pill grid grid-cols-3 rounded-full p-1">
         <button
           type="button"
-          onClick={() => setTab("to_pay")}
+          onClick={() => handleSelectTab("pay")}
           className={`rounded-full py-2 text-xs font-semibold transition-all duration-200 active:scale-[0.97] ${
-            tab === "to_pay"
+            tab === "pay"
               ? "bg-linear-to-b from-[#0A84FF] to-[#0066D6] text-white shadow-sm shadow-blue-500/25"
               : "text-slate-600 hover:text-slate-900"
           }`}
@@ -157,9 +181,9 @@ export function SettleView() {
         </button>
         <button
           type="button"
-          onClick={() => setTab("to_collect")}
+          onClick={() => handleSelectTab("receive")}
           className={`rounded-full py-2 text-xs font-semibold transition-all duration-200 active:scale-[0.97] ${
-            tab === "to_collect"
+            tab === "receive"
               ? "bg-linear-to-b from-[#0A84FF] to-[#0066D6] text-white shadow-sm shadow-blue-500/25"
               : "text-slate-600 hover:text-slate-900"
           }`}
@@ -168,7 +192,7 @@ export function SettleView() {
         </button>
         <button
           type="button"
-          onClick={() => setTab("done")}
+          onClick={() => handleSelectTab("done")}
           className={`rounded-full py-2 text-xs font-semibold transition-all duration-200 active:scale-[0.97] ${
             tab === "done"
               ? "bg-linear-to-b from-[#0A84FF] to-[#0066D6] text-white shadow-sm shadow-blue-500/25"
@@ -180,7 +204,7 @@ export function SettleView() {
       </div>
 
       {/* TAB 1: CẦN TRẢ */}
-      {tab === "to_pay" && (
+      {tab === "pay" && (
         <div className="space-y-3">
           {toPayItems.length === 0 ? (
             <div className="glass-card flex flex-col items-center px-5 py-10 text-center">
@@ -270,7 +294,7 @@ export function SettleView() {
       )}
 
       {/* TAB 2: CHỜ THU */}
-      {tab === "to_collect" && (
+      {tab === "receive" && (
         <div className="space-y-3">
           {toCollectItems.length === 0 ? (
             <div className="glass-card flex flex-col items-center px-5 py-10 text-center">
@@ -406,5 +430,13 @@ export function SettleView() {
         toMember={payContext?.toMember}
       />
     </div>
+  );
+}
+
+export function SettleView() {
+  return (
+    <Suspense fallback={<div className="min-h-[40dvh]" />}>
+      <SettleViewContent />
+    </Suspense>
   );
 }

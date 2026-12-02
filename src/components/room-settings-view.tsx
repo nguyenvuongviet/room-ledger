@@ -23,10 +23,12 @@ import {
   DoorOpen,
   Loader2,
   LogOut,
+  Pencil,
   PlaneTakeoff,
   Save,
   Send,
   Share2,
+  User,
   Users,
   X,
 } from "lucide-react";
@@ -40,10 +42,16 @@ export function RoomSettingsView() {
     activeMembers,
     currentMember,
     expenses,
+    optimisticUpdateRoom,
     optimisticUpdateMember,
   } = useRoomData();
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+
+  const [editingRoomName, setEditingRoomName] = useState(false);
+  const [roomNameDraft, setRoomNameDraft] = useState(room.name);
+  const [savingRoomName, setSavingRoomName] = useState(false);
+  const [roomNameError, setRoomNameError] = useState<string | null>(null);
 
   const [displayName, setDisplayName] = useState(
     currentMember?.display_name ?? "",
@@ -266,6 +274,36 @@ export function RoomSettingsView() {
     }
   }
 
+  async function handleSaveRoomName() {
+    const trimmed = roomNameDraft.trim();
+    if (!trimmed) {
+      setRoomNameError("Tên phòng không được để trống.");
+      return;
+    }
+
+    setRoomNameError(null);
+    setSavingRoomName(true);
+    try {
+      const supabase = createClient();
+      const { error } = await supabase
+        .from("rooms")
+        .update({ name: trimmed })
+        .eq("id", room.id);
+
+      if (error) {
+        setRoomNameError(error.message || "Không thể đổi tên phòng.");
+        return;
+      }
+
+      optimisticUpdateRoom({ name: trimmed });
+      setEditingRoomName(false);
+    } catch {
+      setRoomNameError("Có lỗi kết nối xảy ra.");
+    } finally {
+      setSavingRoomName(false);
+    }
+  }
+
   async function handleLeaveRoom() {
     setLeaveError(null);
     setLeaving(true);
@@ -312,14 +350,74 @@ export function RoomSettingsView() {
 
       {/* Room Info & 6-Char Invite Code */}
       <section className="glass-card p-5">
-        <div className="flex items-center justify-between gap-3">
-          <div>
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0 flex-1">
             <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
               Phòng hiện tại
             </p>
-            <h2 className="mt-0.5 text-base font-bold text-slate-900">
-              {room.name}
-            </h2>
+            {editingRoomName ? (
+              <div className="mt-1 space-y-1.5">
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={roomNameDraft}
+                    onChange={(e) => setRoomNameDraft(e.target.value)}
+                    placeholder="Tên phòng..."
+                    autoFocus
+                    className="glass-input min-w-0 flex-1 rounded-xl px-3 py-1.5 text-sm font-semibold"
+                  />
+                  <button
+                    type="button"
+                    disabled={savingRoomName}
+                    onClick={handleSaveRoomName}
+                    aria-label="Lưu tên phòng"
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#007AFF] text-white shadow-xs active:scale-[0.95] disabled:opacity-60"
+                  >
+                    {savingRoomName ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Check className="h-4 w-4" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingRoomName(false);
+                      setRoomNameDraft(room.name);
+                      setRoomNameError(null);
+                    }}
+                    aria-label="Hủy"
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-slate-900/5 text-slate-600 hover:bg-slate-900/10"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+                {roomNameError && (
+                  <p className="text-[11px] font-medium text-orange-600">
+                    {roomNameError}
+                  </p>
+                )}
+              </div>
+            ) : (
+              <div className="mt-0.5 flex items-center gap-1.5">
+                <h2 className="truncate text-base font-bold text-slate-900">
+                  {room.name}
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRoomNameDraft(room.name);
+                    setRoomNameError(null);
+                    setEditingRoomName(true);
+                  }}
+                  aria-label="Đổi tên phòng"
+                  title="Đổi tên phòng"
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-900/5 hover:text-[#007AFF]"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="text-right">
@@ -479,6 +577,27 @@ export function RoomSettingsView() {
         )}
 
         <form onSubmit={handleSaveProfile} className="space-y-4">
+          <div>
+            <label
+              htmlFor="settings-display-name"
+              className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-500"
+            >
+              Tên hiển thị trong phòng
+            </label>
+            <div className="group relative">
+              <User className="pointer-events-none absolute left-3.5 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-slate-600 transition-colors group-focus-within:text-[#007AFF]" />
+              <input
+                id="settings-display-name"
+                type="text"
+                required
+                value={displayName}
+                onChange={(e) => setDisplayName(e.target.value)}
+                placeholder="VD: Minh, Hùng, Thảo..."
+                className="glass-input w-full rounded-xl py-2.5 pl-10 pr-3.5 text-sm placeholder:text-slate-400"
+              />
+            </div>
+          </div>
+
           <div>
             <label
               htmlFor="settings-bank"

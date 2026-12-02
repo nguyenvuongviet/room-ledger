@@ -40,7 +40,7 @@ export const viewport: Viewport = {
   maximumScale: 1,
   userScalable: false,
   viewportFit: "cover",
-  themeColor: "#007AFF",
+  themeColor: "#dde8f8",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
@@ -49,8 +49,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       lang="vi"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body className="min-h-dvh bg-slate-200/70 text-slate-900 font-sans selection:bg-sky-100 selection:text-sky-900">
-        <div className="app-backdrop relative mx-auto min-h-dvh w-full max-w-md overflow-x-clip shadow-[0_0_60px_rgba(15,23,42,0.08)]">
+      <body className="min-h-dvh text-slate-900 font-sans selection:bg-sky-100 selection:text-sky-900">
+        <div aria-hidden="true" className="app-backdrop" />
+        <div className="relative mx-auto min-h-dvh w-full max-w-md overflow-x-clip">
           {children}
         </div>
       </body>
