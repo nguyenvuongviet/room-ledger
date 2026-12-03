@@ -259,43 +259,157 @@ export function buildBankDeepLink({
   const resolvedCallback =
     callbackUrl ||
     (typeof window !== "undefined"
-      ? window.location.origin
-      : "https://room-ledger.vercel.app");
-  params.set("url", resolvedCallback);
+      ? window.location.href
+      : process.env.NEXT_PUBLIC_SITE_URL || "");
+  if (resolvedCallback) {
+    params.set("url", resolvedCallback);
+  }
 
   return `https://dl.vietqr.io/pay?${params.toString()}`;
 }
 
 /**
- * Builds MoMo payment link:
- * - Receiver uses MoMo (971025): https://nhantien.momo.vn/{phone}/{amount}
- * - Receiver uses another bank: momo:// (dl.vietqr.io returns HTTP 404 for app=momo)
+ * Builds MoMo app shortcut link.
+ * Returns momo:// directly because nhantien.momo.vn serves a Firebase Dynamic Links interstitial
+ * (page.momoapp.vn) that drops P2P transfer params on iOS PWA, and dl.vietqr.io?app=momo returns 404.
  */
 export function buildMomoLink({
-  receiverBankBin,
   receiverAccountNo,
-  amount,
 }: MomoLinkParams): string | null {
   if (!receiverAccountNo) return null;
   const cleanAccountNo = receiverAccountNo.replace(/\s+/g, "");
   if (!cleanAccountNo) return null;
 
-  const resolvedBin = resolveVietQrBin(receiverBankBin);
-  if (resolvedBin === "971025") {
-    return `https://nhantien.momo.vn/${cleanAccountNo}/${Math.round(amount)}`;
-  }
-
   return "momo://";
 }
 
+export type SaveQrResult = "shared" | "downloaded" | "cancelled";
+
+function triggerDirectAnchorDownload(href: string, filename: string): void {
+  const a = document.createElement("a");
+  a.href = href;
+  a.download = filename;
+  a.style.display = "none";
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+}
+
+function isIosDevice(): boolean {
+  if (typeof window === "undefined") return false;
+  const ua = window.navigator.userAgent || "";
+  return (
+    /iPad|iPhone|iPod/.test(ua) ||
+    (window.navigator.platform === "MacIntel" &&
+      window.navigator.maxTouchPoints > 1)
+  );
+}
+
 /**
- * Exports a high-res white-padded PNG from QRCodeCanvas.
- * Uses navigator.share with File on mobile when supported, otherwise triggers direct PNG download.
+ * Fetches /api/vietqr-image and guarantees a real `image/png` Blob
+ * by rasterizing VietQR's self-contained print.svg onto a 2x white canvas when needed.
+ */
+export async function rasterizeProxyImageToPngBlob(
+  proxyUrl: string,
+): Promise<Blob | null> {
+  try {
+    const response = await fetch(proxyUrl);
+    if (!response.ok) return null;
+
+    const contentType = response.headers.get("content-type") || "";
+    if (contentType.includes("image/png")) {
+      return await response.blob();
+    }
+
+    if (!contentType.includes("svg")) {
+      return null;
+    }
+
+    const svgText = await response.text();
+    const svgDataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgText)}`;
+
+    const img = new Image();
+    img.decoding = "sync";
+    await new Promise<void>((resolve, reject) => {
+      img.onload = () => resolve();
+      img.onerror = () => reject(new Error("SVG load failed"));
+      img.src = svgDataUrl;
+    });
+    if (typeof img.decode === "function") {
+      await img.decode().catch(() => {});
+    }
+
+    const w = img.naturalWidth || 600;
+    const h = img.naturalHeight || 776;
+    const scale = 2;
+    const canvas = document.createElement("canvas");
+    canvas.width = w * scale;
+    canvas.height = h * scale;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+    return await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob((b) => resolve(b), "image/png"),
+    );
+  } catch {
+    return null;
+  }
+}
+
+function canvasToPngFile(
+  sourceCanvas: HTMLCanvasElement,
+  filename: string,
+): File {
+  const padding = 32;
+  const outCanvas = document.createElement("canvas");
+  outCanvas.width = sourceCanvas.width + padding * 2;
+  outCanvas.height = sourceCanvas.height + padding * 2;
+
+  const ctx = outCanvas.getContext("2d");
+  if (ctx) {
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, outCanvas.width, outCanvas.height);
+    ctx.drawImage(sourceCanvas, padding, padding);
+  }
+
+  const dataUrl = outCanvas.toDataURL("image/png");
+  const base64 = dataUrl.split(",")[1] || "";
+  const binary = window.atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new File([bytes], filename, { type: "image/png" });
+}
+
+/**
+ * Exports a high-res white-padded PNG from QRCodeCanvas and saves/downloads directly.
  */
 export async function saveQRCanvasAsPng(
   sourceCanvas: HTMLCanvasElement,
   filename: string,
-): Promise<void> {
+): Promise<SaveQrResult> {
+  if (isIosDevice() && typeof navigator !== "undefined" && typeof File !== "undefined") {
+    const file = canvasToPngFile(sourceCanvas, filename);
+    if (
+      typeof navigator.canShare === "function" &&
+      navigator.canShare({ files: [file] })
+    ) {
+      try {
+        await navigator.share({ files: [file] });
+        return "shared";
+      } catch (err) {
+        if (err instanceof Error && err.name === "AbortError") {
+          return "cancelled";
+        }
+      }
+    }
+  }
+
   const padding = 32;
   const outCanvas = document.createElement("canvas");
   outCanvas.width = sourceCanvas.width + padding * 2;
@@ -312,83 +426,80 @@ export async function saveQRCanvasAsPng(
     outCanvas.toBlob((b) => resolve(b), "image/png"),
   );
 
-  if (blob && typeof navigator !== "undefined" && typeof File !== "undefined") {
-    const file = new File([blob], filename, { type: "image/png" });
-    if (
-      typeof navigator.canShare === "function" &&
-      navigator.canShare({ files: [file] })
-    ) {
-      try {
-        await navigator.share({
-          files: [file],
-          title: "Mã VietQR - Sổ trọ",
-        });
-        return;
-      } catch (err) {
-        if (err instanceof Error && err.name === "AbortError") {
-          return;
-        }
-        // Fallback to direct download on non-abort error
-      }
-    }
+  if (blob) {
+    const blobUrl = URL.createObjectURL(blob);
+    triggerDirectAnchorDownload(blobUrl, filename);
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+    return "downloaded";
   }
 
-  const url = outCanvas.toDataURL("image/png");
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.click();
+  const dataUrl = outCanvas.toDataURL("image/png");
+  triggerDirectAnchorDownload(dataUrl, filename);
+  return "downloaded";
 }
 
 /**
- * Downloads VietQR PNG via same-origin proxy (supports iOS/Android Share Sheet),
- * falling back to local QRCodeCanvas PNG if offline or proxy fails.
+ * Downloads real PNG on Android/Desktop (no Share Sheet),
+ * and on iOS opens Save Image directly using a real preloaded PNG File (never SVG).
  */
 export async function saveQRImageFromUrl(
   proxyUrl: string | null,
   fallbackCanvas: HTMLCanvasElement | null,
   filename: string,
-): Promise<void> {
-  if (proxyUrl) {
-    try {
-      const response = await fetch(proxyUrl);
-      const contentType = response.headers.get("content-type") || "";
-      if (response.ok && contentType.includes("image/png")) {
-        const blob = await response.blob();
-        if (typeof navigator !== "undefined" && typeof File !== "undefined") {
-          const file = new File([blob], filename, { type: "image/png" });
-          if (
-            typeof navigator.canShare === "function" &&
-            navigator.canShare({ files: [file] })
-          ) {
-            try {
-              await navigator.share({
-                files: [file],
-                title: "Mã VietQR - Sổ trọ",
-              });
-              return;
-            } catch (err) {
-              if (err instanceof Error && err.name === "AbortError") {
-                return;
-              }
-            }
-          }
+  preloadedBlob?: Blob | null,
+): Promise<SaveQrResult> {
+  if (
+    isIosDevice() &&
+    preloadedBlob &&
+    typeof navigator !== "undefined" &&
+    typeof File !== "undefined"
+  ) {
+    const file = new File([preloadedBlob], filename, { type: "image/png" });
+    if (
+      typeof navigator.canShare === "function" &&
+      navigator.canShare({ files: [file] })
+    ) {
+      try {
+        await navigator.share({ files: [file] });
+        return "shared";
+      } catch (err) {
+        if (err instanceof Error && err.name === "AbortError") {
+          return "cancelled";
         }
-
-        const blobUrl = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = blobUrl;
-        a.download = filename;
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
-        return;
       }
-    } catch {
-      // Fall through to local canvas fallback
+    }
+  }
+
+  if (preloadedBlob) {
+    const blobUrl = URL.createObjectURL(preloadedBlob);
+    triggerDirectAnchorDownload(blobUrl, filename);
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+    return "downloaded";
+  }
+
+  if (proxyUrl && !isIosDevice()) {
+    const pngBlob = await rasterizeProxyImageToPngBlob(proxyUrl);
+    if (pngBlob) {
+      const blobUrl = URL.createObjectURL(pngBlob);
+      triggerDirectAnchorDownload(blobUrl, filename);
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+      return "downloaded";
     }
   }
 
   if (fallbackCanvas) {
-    await saveQRCanvasAsPng(fallbackCanvas, filename);
+    return saveQRCanvasAsPng(fallbackCanvas, filename);
   }
+
+  if (proxyUrl) {
+    const pngBlob = await rasterizeProxyImageToPngBlob(proxyUrl);
+    if (pngBlob) {
+      const blobUrl = URL.createObjectURL(pngBlob);
+      triggerDirectAnchorDownload(blobUrl, filename);
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+      return "downloaded";
+    }
+  }
+
+  return "cancelled";
 }

@@ -44,6 +44,12 @@ export async function GET(request: NextRequest) {
     );
   }
 
+  const isDownload = searchParams.get("download") === "1";
+  const rawFilename = (searchParams.get("filename") || "").trim();
+  const safeBaseName = rawFilename
+    .replace(/[^a-zA-Z0-9._-]/g, "")
+    .replace(/^\.+/, "");
+
   const pngUrl = buildUpstreamUrl(bin, accountNo, "png", searchParams);
 
   try {
@@ -55,12 +61,19 @@ export async function GET(request: NextRequest) {
 
     if (pngRes.ok && pngType.includes("image/png")) {
       const buffer = await pngRes.arrayBuffer();
+      const headers: Record<string, string> = {
+        "Content-Type": "image/png",
+        "Cache-Control": "public, max-age=300",
+      };
+      if (isDownload) {
+        const pngName = safeBaseName.endsWith(".png")
+          ? safeBaseName
+          : `${safeBaseName || `vietqr-${bin}-${accountNo}`}.png`;
+        headers["Content-Disposition"] = `attachment; filename="${pngName}"`;
+      }
       return new NextResponse(buffer, {
         status: 200,
-        headers: {
-          "Content-Type": "image/png",
-          "Cache-Control": "public, max-age=300",
-        },
+        headers,
       });
     }
 
@@ -72,12 +85,19 @@ export async function GET(request: NextRequest) {
 
     if (svgRes.ok) {
       const svgBody = await svgRes.arrayBuffer();
+      const headers: Record<string, string> = {
+        "Content-Type": svgRes.headers.get("content-type") || "image/svg+xml",
+        "Cache-Control": "public, max-age=300",
+      };
+      if (isDownload) {
+        const svgName = safeBaseName.endsWith(".svg")
+          ? safeBaseName
+          : `${(safeBaseName || `vietqr-${bin}-${accountNo}`).replace(/\.png$/i, "")}.svg`;
+        headers["Content-Disposition"] = `attachment; filename="${svgName}"`;
+      }
       return new NextResponse(svgBody, {
         status: 200,
-        headers: {
-          "Content-Type": svgRes.headers.get("content-type") || "image/svg+xml",
-          "Cache-Control": "public, max-age=300",
-        },
+        headers,
       });
     }
 

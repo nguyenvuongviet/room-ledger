@@ -8,6 +8,7 @@ import {
   buildVietQrImageUrl,
   buildVietQrProxyUrl,
   generateVietQRString,
+  rasterizeProxyImageToPngBlob,
   saveQRImageFromUrl,
 } from "@/lib/vietqr";
 import {
@@ -21,7 +22,7 @@ import {
   Loader2,
 } from "lucide-react";
 import { QRCodeCanvas } from "qrcode.react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 interface VietQRCardProps {
   transfer: SettlementTransferRecord;
@@ -41,9 +42,11 @@ export function VietQRCard({
   onStatusUpdated,
 }: VietQRCardProps) {
   const qrWrapperRef = useRef<HTMLDivElement>(null);
+  const preloadedBlobRef = useRef<Blob | null>(null);
   const [copied, setCopied] = useState<CopyField>(null);
   const [imgFailed, setImgFailed] = useState(false);
   const [savingQR, setSavingQR] = useState(false);
+  const [qrSaved, setQrSaved] = useState(false);
   const [updating, setUpdating] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -88,6 +91,23 @@ export function VietQRCard({
         })
       : null;
 
+  useEffect(() => {
+    if (!vietQrProxyUrl || transfer.status === "confirmed") {
+      preloadedBlobRef.current = null;
+      return;
+    }
+    let cancelled = false;
+    preloadedBlobRef.current = null;
+    void rasterizeProxyImageToPngBlob(vietQrProxyUrl).then((pngBlob) => {
+      if (!cancelled && pngBlob) {
+        preloadedBlobRef.current = pngBlob;
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [vietQrProxyUrl, transfer.status]);
+
   async function handleCopy(field: Exclude<CopyField, null>, text: string) {
     try {
       await navigator.clipboard.writeText(text);
@@ -103,11 +123,15 @@ export function VietQRCard({
     if (!vietQrProxyUrl && !canvas) return;
     setSavingQR(true);
     try {
-      await saveQRImageFromUrl(
+      const result = await saveQRImageFromUrl(
         vietQrProxyUrl,
         canvas,
         `vietqr-${transfer.transfer_code.replace(/\s+/g, "-").toLowerCase()}.png`,
+        preloadedBlobRef.current,
       );
+      if (result === "shared" || result === "downloaded") {
+        setQrSaved(true);
+      }
     } finally {
       setSavingQR(false);
     }
@@ -191,8 +215,12 @@ export function VietQRCard({
         <div className="mt-3.5">
           {hasBankInfo && qrValue ? (
             <div className="space-y-3 rounded-2xl border border-white/80 bg-white/85 p-3.5">
-              {/* Hidden high-res QR canvas for offline PNG fallback */}
-              <div ref={qrWrapperRef} className="hidden" aria-hidden="true">
+              {/* Offscreen high-res QR canvas for offline PNG fallback */}
+              <div
+                ref={qrWrapperRef}
+                className="pointer-events-none fixed left-[-9999px] top-0 opacity-0"
+                aria-hidden="true"
+              >
                 <QRCodeCanvas value={qrValue} size={360} level="M" />
               </div>
 
@@ -216,14 +244,14 @@ export function VietQRCard({
                 )}
               </div>
 
-              {/* 1-Tap Copy & Download Buttons */}
-              <div className="grid grid-cols-2 gap-2">
+              {/* 1-Tap Copy Row */}
+              <div className="grid grid-cols-3 gap-1.5">
                 <button
                   type="button"
                   onClick={() =>
                     handleCopy("stk", toMember?.bank_account_no ?? "")
                   }
-                  className="flex items-center justify-center gap-1.5 rounded-xl border border-slate-200/80 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50"
+                  className="flex items-center justify-center gap-1 rounded-xl border border-slate-200/80 bg-white px-2 py-2 text-[11px] font-semibold text-slate-700 transition-colors hover:bg-slate-50"
                 >
                   {copied === "stk" ? (
                     <>
@@ -245,17 +273,17 @@ export function VietQRCard({
                   onClick={() =>
                     handleCopy("amount", String(Math.round(transfer.amount)))
                   }
-                  className="flex items-center justify-center gap-1.5 rounded-xl border border-slate-200/80 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50"
+                  className="flex items-center justify-center gap-1 rounded-xl border border-slate-200/80 bg-white px-2 py-2 text-[11px] font-semibold text-slate-700 transition-colors hover:bg-slate-50"
                 >
                   {copied === "amount" ? (
                     <>
                       <Check className="h-3.5 w-3.5 text-emerald-600" />
-                      <span className="text-emerald-600">Đã copy tiền</span>
+                      <span className="text-emerald-600">Đã copy</span>
                     </>
                   ) : (
                     <>
                       <Copy className="h-3.5 w-3.5 text-slate-400" />
-                      <span>Copy số tiền</span>
+                      <span>Copy tiền</span>
                     </>
                   )}
                 </button>
@@ -263,40 +291,55 @@ export function VietQRCard({
                 <button
                   type="button"
                   onClick={() => handleCopy("code", transfer.transfer_code)}
-                  className="flex items-center justify-center gap-1.5 rounded-xl border border-slate-200/80 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50"
+                  className="flex items-center justify-center gap-1 rounded-xl border border-slate-200/80 bg-white px-2 py-2 text-[11px] font-semibold text-slate-700 transition-colors hover:bg-slate-50"
                 >
                   {copied === "code" ? (
                     <>
                       <Check className="h-3.5 w-3.5 text-emerald-600" />
-                      <span className="text-emerald-600">Đã copy ND</span>
+                      <span className="text-emerald-600">Đã copy</span>
                     </>
                   ) : (
                     <>
                       <Copy className="h-3.5 w-3.5 text-slate-400" />
-                      <span>Copy nội dung</span>
-                    </>
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  disabled={savingQR}
-                  onClick={() => void handleDownloadQR()}
-                  className="flex items-center justify-center gap-1.5 rounded-xl border border-indigo-200/80 bg-indigo-50/80 px-2.5 py-2 text-xs font-semibold text-indigo-700 transition-colors hover:bg-indigo-100/80 disabled:opacity-60"
-                >
-                  {savingQR ? (
-                    <>
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      <span>Đang tải...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Download className="h-3.5 w-3.5" />
-                      <span>Tải ảnh QR</span>
+                      <span>Copy ND</span>
                     </>
                   )}
                 </button>
               </div>
+
+              {/* Primary CTA: Save QR Image */}
+              <button
+                type="button"
+                disabled={savingQR}
+                onClick={() => void handleDownloadQR()}
+                className={`flex w-full items-center justify-center gap-2 rounded-2xl px-4 py-3 text-xs font-semibold transition-all active:scale-[0.97] disabled:opacity-60 ${
+                  qrSaved
+                    ? "border border-emerald-200 bg-emerald-500/12 text-emerald-700 hover:bg-emerald-500/18"
+                    : "bg-linear-to-b from-[#0A84FF] to-[#0066D6] text-white shadow-md shadow-blue-500/20 hover:brightness-105"
+                }`}
+              >
+                {savingQR ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>Đang tạo ảnh QR...</span>
+                  </>
+                ) : qrSaved ? (
+                  <>
+                    <Check className="h-4 w-4" />
+                    <span>Đã lưu ảnh QR</span>
+                  </>
+                ) : (
+                  <>
+                    <Download className="h-4 w-4" />
+                    <span>Lưu ảnh QR (đủ số tiền & nội dung)</span>
+                  </>
+                )}
+              </button>
+
+              <p className="px-1 text-center text-xs leading-relaxed text-slate-500">
+                Mẹo nhanh: Lưu ảnh QR → Mở app ngân hàng → Chọn Quét QR từ thư
+                viện ảnh để tự điền đủ 100% số tiền và nội dung.
+              </p>
             </div>
           ) : (
             <div className="flex items-start gap-2.5 rounded-2xl border border-amber-200/80 bg-amber-50/80 p-3 text-xs text-amber-800">

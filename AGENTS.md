@@ -41,7 +41,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 ---
 
 ## 4. Cô lập phiên đăng nhập, Realtime 2 lớp & Đa phòng
-- **Singleton Supabase Browser Client (`src/lib/supabase/client.ts`):** Lưu instance vào biến `browserClient` ở module scope phía trình duyệt để tái sử dụng 1 kết nối WebSocket duy nhất và giữ đồng bộ token Realtime.
+- **Singleton & Session lâu dài (`src/lib/supabase/client.ts`, `server.ts`, `proxy.ts`):** Lưu instance vào `browserClient` ở module scope; cấu hình cookie `maxAge` 1 năm (`31536000s`) cùng `persistSession: true`, `autoRefreshToken: true`; trong `src/proxy.ts` giữ nguyên phiên qua `getSession()` nếu `getUser()` gặp lỗi mạng thoáng qua (khác 401/403), và trong `RoomDataProvider` gọi `getSession()` khi quay lại app để làm mới JWT tự động — người dùng chỉ cần đăng nhập 1 lần trừ khi bấm Đăng xuất.
 - **Kiến trúc Realtime 2 lớp (`src/components/room-data-provider.tsx`):**
   - **Đồng bộ JWT cho Realtime:** Trước khi tạo & `.subscribe()` channel, gọi `await supabase.auth.getSession()` và `await supabase.realtime.setAuth(session.access_token)`; trong `onAuthStateChange` cũng gọi `supabase.realtime.setAuth` mỗi khi có `session?.access_token` mới (bao gồm `TOKEN_REFRESHED`).
   - **Channel thống nhất `room-sync-${roomId}` (`{ config: { broadcast: { self: false } } }`, lưu vào `channelRef`):**
@@ -56,11 +56,19 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 ---
 
-## 5. VietQR Quick Link, Mã BIN MoMo `971025`, Deep Link `ba={STK}@{BIN}` & Tải ảnh QR
-- **`src/lib/banks.ts`:** `VIETNAM_BANKS` gồm Ví MoMo (`bin: "971025"`, `vietqrCode: "momo"`, `isWallet: true`) và 17 ngân hàng kèm URL `logo` từ VietQR CDN; `autofillSupported: true` cho 5 app hỗ trợ tự điền (`mb`, `bidv`, `icb`, `acb`, `ocb`), `appId: "vib-2"` cho VIB, `deeplinkSupported: false` cho `stb`/`msb` (trả 404/422 trên `dl.vietqr.io`); `resolveVietQrBin` & `getBankByBinOrCode` ánh xạ ngược `"MOMO"` → `"971025"`.
-- **`src/lib/vietqr.ts`:** `sanitizeTransferText`, `buildVietQrImageUrl` (`print.svg`), `generateVietQRString` (EMVCo offline cho cả ngân hàng & MoMo `971025`), `buildBankDeepLink` (`ba=${cleanAccountNo}@${resolvedBin}` kèm tham số `url=` bắt buộc để `dl.vietqr.io/pay` kích hoạt `/pay/claim` tự điền), `buildMomoLink` (`nhantien.momo.vn` cho `971025` hoặc `momo://` cho ngân hàng vì `dl.vietqr.io?app=momo` trả 404), `saveQRImageFromUrl` & `saveQRCanvasAsPng`.
-- **`src/app/api/vietqr-image/route.ts`:** `await connection()`, validate chặt `bin` 6 chữ số & `accountNo`, proxy `print.png` (fallback `print.svg`), `Cache-Control: public, max-age=300`.
-- **UI thanh toán (`payment-sheet.tsx`, `vietqr-card.tsx`):** Thẻ `<a href={...} target="_blank" rel="noopener noreferrer">` mở app ngân hàng/MoMo + copy nền nội dung CK, nút **"Xem QR"** & **"Tải ảnh QR"** nổi bật ngay phía trên, kèm ghi chú FaceID/VCB/TCB/MoMo bên dưới.
+## 5. Luồng thanh toán ưu tiên QR, Mã BIN MoMo `971025` & Deep Link động
+- **`src/lib/banks.ts`:** `VIETNAM_BANKS` gồm Ví MoMo (`bin: "971025"`, `vietqrCode: "momo"`, `isWallet: true`) và 17 ngân hàng kèm URL `logo` từ VietQR CDN; `appId: "vib-2"` cho VIB, `deeplinkSupported: false` cho `stb`/`msb` (trả 404/422 trên `dl.vietqr.io`); `resolveVietQrBin` & `getBankByBinOrCode` ánh xạ ngược `"MOMO"` → `"971025"`.
+- **`src/lib/vietqr.ts`:**
+  - `sanitizeTransferText`, `buildVietQrImageUrl` (`print.svg`), `buildVietQrProxyUrl`, `generateVietQRString` (EMVCo offline cho cả ngân hàng & MoMo `971025`).
+  - `buildBankDeepLink`: đặt `app`, `ba=${cleanAccountNo}@${resolvedBin}`, `am`, `tn`, `bn`, và tham số `url` callback động (`typeof window !== "undefined" ? window.location.href : process.env.NEXT_PUBLIC_SITE_URL || ""`, không hardcode localhost/domain giả).
+  - `buildMomoLink`: trả về `momo://` trực tiếp (tránh trang trung gian `nhantien.momo.vn` / Firebase Dynamic Links `page.momoapp.vn` không còn truyền tham số P2P trên iOS PWA, và tránh lỗi 404 từ `dl.vietqr.io?app=momo`).
+  - `rasterizeProxyImageToPngBlob` + `saveQRImageFromUrl` & `saveQRCanvasAsPng`: do `img.vietqr.io` 301 sang `print.svg`, rasterize SVG sang canvas trắng 2x để luôn tạo đúng file `image/png` thật (không bao giờ trả `.svg` vốn bị iOS Photos từ chối); trên Android/Desktop tải trực tiếp file PNG qua `<a download>`, trên iOS dùng blob PNG đã preload sẵn để gọi `navigator.share({ files })` đồng bộ 0ms mở nút **"Lưu hình ảnh"** vào Thư viện Ảnh — không bao giờ tự mở `showQR` khi bấm Lưu ảnh.
+- **`src/app/api/vietqr-image/route.ts`:** `await connection()`, validate chặt `bin` 6 chữ số & `accountNo`, proxy `print.png` (fallback `print.svg`), hỗ trợ `download=1` trả `Content-Disposition: attachment`, `Cache-Control: public, max-age=300`.
+- **Luồng 2 bước ưu tiên QR (`src/components/payment-sheet.tsx`, `src/components/vietqr-card.tsx`):**
+  - Gỡ bỏ hoàn toàn chấm xanh / nhãn "Tự điền sẵn" gây kỳ vọng sai trên danh sách ngân hàng.
+  - Mặc định **ẩn ảnh mã QR** để giao diện gọn, hiển thị bảng **Thông tin chuyển khoản** kèm nút Copy từng dòng (STK/SĐT, Số tiền, Nội dung) và nút **"Xem mã QR" / "Ẩn mã QR"** khi cần xem.
+  - **Bước 1 (Primary CTA):** Nút xanh `#007AFF` **"Lưu ảnh QR (đủ số tiền & nội dung)"**; khi tải về máy thành công chuyển sang **"Đã lưu ảnh QR"** và highlight nút mở app ngay bên dưới.
+  - **Bước 2 (Lối tắt mở app):** Thẻ `<a href={...} rel="noopener noreferrer">` (chỉ đặt `target="_blank"` cho link `https://`, bỏ `target="_blank"` với custom scheme `momo://` để iOS PWA không chặn) **"Mở nhanh app [Tên ngân hàng]"** hoặc **"Mở ứng dụng MoMo"** (kèm ghi chú rõ MoMo không hỗ trợ điền sẵn thông tin chuyển tiền qua link web) → cuối sheet là **"Tôi đã chuyển khoản"** (`claim` + `notifyRoomUpdated` + `triggerPushNotification`).
 
 ---
 

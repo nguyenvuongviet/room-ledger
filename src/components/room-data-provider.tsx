@@ -381,10 +381,16 @@ export function RoomDataProvider({
     };
   }, [room.id, realtimeRetryKey]);
 
-  // 2. Auto-sync when returning to app (visibilitychange, focus, online)
+  // 2. Auto-sync session token & room data when returning to app
   useEffect(() => {
     function handleResumeSync() {
       if (document.visibilityState === "hidden") return;
+      const supabase = createClient();
+      void supabase.auth.getSession().then(({ data: { session } }) => {
+        if (session?.access_token) {
+          void supabase.realtime.setAuth(session.access_token);
+        }
+      });
       void refreshRef.current();
     }
 

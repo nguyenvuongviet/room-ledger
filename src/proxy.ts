@@ -32,15 +32,24 @@ export async function proxy(request: NextRequest) {
           return request.cookies.getAll();
         },
         setAll(cookiesToSet) {
+          const oneYear = 60 * 60 * 24 * 365;
           cookiesToSet.forEach(({ name, value }) =>
             request.cookies.set(name, value),
           );
           supabaseResponse = NextResponse.next({
             request,
           });
-          cookiesToSet.forEach(({ name, value, options }) =>
-            supabaseResponse.cookies.set(name, value, options),
-          );
+          cookiesToSet.forEach(({ name, value, options }) => {
+            const isDelete = value === "" || options?.maxAge === 0;
+            supabaseResponse.cookies.set(name, value, {
+              ...options,
+              path: options?.path ?? "/",
+              sameSite: options?.sameSite ?? "lax",
+              maxAge: isDelete
+                ? 0
+                : Math.max(options?.maxAge ?? 0, oneYear),
+            });
+          });
         },
       },
     },
@@ -48,11 +57,25 @@ export async function proxy(request: NextRequest) {
 
   const {
     data: { user },
+    error: userError,
   } = await supabase.auth.getUser();
+
+  let effectiveUser = user;
+  if (
+    !effectiveUser &&
+    userError &&
+    userError.status !== 401 &&
+    userError.status !== 403
+  ) {
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    effectiveUser = session?.user ?? null;
+  }
 
   const { pathname, search } = request.nextUrl;
 
-  if (!user && pathname !== "/login") {
+  if (!effectiveUser && pathname !== "/login") {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
     url.search = "";
@@ -63,7 +86,7 @@ export async function proxy(request: NextRequest) {
     return NextResponse.redirect(url);
   }
 
-  if (user && pathname === "/login") {
+  if (effectiveUser && pathname === "/login") {
     const safeNext = getSafeNext(request.nextUrl.searchParams.get("next"));
     const url = new URL(safeNext ?? "/", request.url);
     return NextResponse.redirect(url);
