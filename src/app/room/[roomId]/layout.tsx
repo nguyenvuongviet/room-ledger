@@ -132,7 +132,8 @@ async function RoomLayoutGuard({ children, params }: RoomLayoutProps) {
 
   return (
     <RoomDataProvider
-      key={roomId}
+      key={`${roomId}:${user.id}`}
+      currentUserId={user.id}
       initialData={{
         room: roomData as RoomInfo,
         myRooms,

@@ -125,10 +125,12 @@ function OnboardingContent() {
   }, []);
 
   async function handleLogout() {
+    document.cookie =
+      "sotro_last_room_id=; path=/; max-age=0; samesite=lax";
     const supabase = createClient();
+    await supabase.removeAllChannels();
     await supabase.auth.signOut();
-    router.push("/login");
-    router.refresh();
+    window.location.replace("/login");
   }
 
   function handleSelectMonth(month: number) {
@@ -229,6 +231,36 @@ function OnboardingContent() {
         if (!roomId) {
           setError("Vào phòng thành công nhưng không nhận được mã phòng.");
           return;
+        }
+
+        try {
+          const {
+            data: { session },
+          } = await supabase.auth.getSession();
+          if (session?.access_token) {
+            await supabase.realtime.setAuth(session.access_token);
+          }
+          const pingCh = supabase.channel(`room-sync-${roomId}`);
+          await new Promise<void>((resolve) => {
+            const timeout = setTimeout(resolve, 350);
+            pingCh.subscribe((status) => {
+              if (status === "SUBSCRIBED") {
+                void pingCh
+                  .send({
+                    type: "broadcast",
+                    event: "room_sync",
+                    payload: { reason: "member_joined", ts: Date.now() },
+                  })
+                  .finally(() => {
+                    clearTimeout(timeout);
+                    resolve();
+                  });
+              }
+            });
+          });
+          await supabase.removeChannel(pingCh);
+        } catch {
+          // Non-blocking fallback to postgres_changes
         }
 
         document.cookie = `sotro_last_room_id=${roomId}; path=/; max-age=31536000; samesite=lax`;

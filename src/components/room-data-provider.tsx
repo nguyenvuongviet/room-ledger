@@ -15,6 +15,7 @@ import type {
   RoomMember,
   SplitStatus,
 } from "@/lib/types";
+import type { RealtimeChannel } from "@supabase/supabase-js";
 import { useRouter } from "next/navigation";
 import {
   createContext,
@@ -49,6 +50,7 @@ interface RoomDataContextValue {
   pushEnabled: boolean;
   setPushEnabled: (enabled: boolean) => void;
   refreshRoomData: () => Promise<void>;
+  notifyRoomUpdated: (reason?: string) => void;
   optimisticUpdateRoom: (patch: Partial<RoomInfo>) => void;
   optimisticUpdateSplitStatus: (
     splitId: string,
@@ -77,9 +79,11 @@ interface RawExpenseRow {
 
 export function RoomDataProvider({
   initialData,
+  currentUserId,
   children,
 }: {
   initialData: RoomInitialData;
+  currentUserId?: string;
   children: ReactNode;
 }) {
   const router = useRouter();
@@ -95,9 +99,12 @@ export function RoomDataProvider({
     document.cookie = `sotro_last_room_id=${room.id}; path=/; max-age=31536000; samesite=lax`;
   }, [room.id]);
 
+  const channelRef = useRef<RealtimeChannel | null>(null);
+  const channelSubscribedRef = useRef(false);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastSyncRef = useRef<number>(0);
+  const isRefreshingRef = useRef(false);
+  const pendingRefreshRef = useRef(false);
   const hasSubscribedOnceRef = useRef(false);
 
   const activeMembers = useMemo(
@@ -128,10 +135,20 @@ export function RoomDataProvider({
   }, [currentMember.user_id]);
 
   const refreshRoomData = useCallback(async () => {
-    lastSyncRef.current = Date.now();
-    const supabase = createClient();
-    const [{ data: roomData }, { data: membersData }, { data: expensesData }] =
-      await Promise.all([
+    if (isRefreshingRef.current) {
+      pendingRefreshRef.current = true;
+      return;
+    }
+
+    isRefreshingRef.current = true;
+    try {
+      const supabase = createClient();
+      const [
+        { data: roomData, error: roomErr },
+        { data: membersData, error: membersErr },
+        { data: cycleData },
+        { data: expensesData, error: expensesErr },
+      ] = await Promise.all([
         supabase
           .from("rooms")
           .select("id, name, invite_code")
@@ -145,6 +162,13 @@ export function RoomDataProvider({
           .eq("room_id", room.id)
           .order("created_at", { ascending: true }),
         supabase
+          .from("settlement_cycles")
+          .select("id, status")
+          .eq("room_id", room.id)
+          .eq("status", "open")
+          .limit(1)
+          .maybeSingle(),
+        supabase
           .from("expenses")
           .select(
             "id, room_id, cycle_id, paid_by, title, total_amount, receipt_url, spent_at, deleted_at, created_at, expense_splits(id, expense_id, member_id, amount, status, payment_method, paid_at, confirmed_at)",
@@ -155,121 +179,213 @@ export function RoomDataProvider({
           .order("created_at", { ascending: false }),
       ]);
 
-    if (roomData) {
-      const updated = roomData as RoomInfo;
-      setRoom(updated);
-      setMyRooms((curr) =>
-        curr.map((r) =>
-          r.id === updated.id
-            ? { ...r, name: updated.name, invite_code: updated.invite_code }
-            : r,
-        ),
-      );
-    }
+      // Open cycle is fetched in parallel so refresh never depends on stale closure state
+      void cycleData;
 
-    if (membersData) {
-      setMembers(membersData as RoomMember[]);
-    }
+      if (!roomErr && roomData) {
+        const updated = roomData as RoomInfo;
+        setRoom(updated);
+        setMyRooms((curr) =>
+          curr.map((r) =>
+            r.id === updated.id
+              ? { ...r, name: updated.name, invite_code: updated.invite_code }
+              : r,
+          ),
+        );
+      }
 
-    if (expensesData) {
-      const mapped: ExpenseItem[] = (expensesData as RawExpenseRow[]).map(
-        ({ expense_splits, ...rest }) => ({
-          ...rest,
-          splits: expense_splits ?? [],
-        }),
-      );
-      setExpenses(mapped);
+      if (!membersErr && membersData) {
+        setMembers(membersData as RoomMember[]);
+      }
+
+      if (!expensesErr && expensesData) {
+        const mapped: ExpenseItem[] = (expensesData as RawExpenseRow[]).map(
+          ({ expense_splits, ...rest }) => ({
+            ...rest,
+            splits: expense_splits ?? [],
+          }),
+        );
+        setExpenses(mapped);
+      }
+    } catch {
+      // Preserve current state cleanly on transient network failures
+    } finally {
+      isRefreshingRef.current = false;
+      if (pendingRefreshRef.current) {
+        pendingRefreshRef.current = false;
+        void refreshRef.current();
+      }
     }
   }, [room.id]);
 
-  // 1. Single shared Supabase Realtime channel (4 tables, no filter on expense_splits)
+  const refreshRef = useRef(refreshRoomData);
   useEffect(() => {
+    refreshRef.current = refreshRoomData;
+  }, [refreshRoomData]);
+
+  const notifyRoomUpdated = useCallback((reason?: string) => {
+    const channel = channelRef.current;
+    if (!channel || !channelSubscribedRef.current) return;
+    try {
+      void channel.send({
+        type: "broadcast",
+        event: "room_sync",
+        payload: { reason: reason || "update", ts: Date.now() },
+      });
+    } catch {
+      // Never block user flow if broadcast fails
+    }
+  }, []);
+
+  // Guard cross-account sessions and keep Realtime JWT synced on refresh
+  useEffect(() => {
+    const expectedUserId = currentUserId || currentMember.user_id;
+    const supabase = createClient();
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === "SIGNED_OUT") {
+        window.location.replace("/login");
+        return;
+      }
+      if (session?.access_token) {
+        void supabase.realtime.setAuth(session.access_token);
+      }
+      if (session?.user?.id && session.user.id !== expectedUserId) {
+        window.location.reload();
+      }
+    });
+
+    return () => {
+      subscription.unsubscribe();
+    };
+  }, [currentUserId, currentMember.user_id]);
+
+  // 1. Two-layer Realtime sync (Layer 1: Broadcast ping, Layer 2: Postgres Changes)
+  useEffect(() => {
+    let cancelled = false;
+    let activeChannel: RealtimeChannel | null = null;
     const supabase = createClient();
 
     function scheduleRefresh() {
+      if (cancelled) return;
       if (debounceTimerRef.current) {
         clearTimeout(debounceTimerRef.current);
       }
       debounceTimerRef.current = setTimeout(() => {
-        void refreshRoomData();
-      }, 150);
+        if (!cancelled) {
+          void refreshRef.current();
+        }
+      }, 120);
     }
 
-    const channel = supabase
-      .channel(`room-realtime-${room.id}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "expenses",
-          filter: `room_id=eq.${room.id}`,
-        },
-        scheduleRefresh,
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "expense_splits",
-        },
-        scheduleRefresh,
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "room_members",
-          filter: `room_id=eq.${room.id}`,
-        },
-        scheduleRefresh,
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "UPDATE",
-          schema: "public",
-          table: "rooms",
-          filter: `id=eq.${room.id}`,
-        },
-        scheduleRefresh,
-      )
-      .subscribe((status) => {
+    async function connectRealtime() {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      if (cancelled) return;
+
+      if (session?.access_token) {
+        await supabase.realtime.setAuth(session.access_token);
+      }
+      if (cancelled) return;
+
+      const channel = supabase
+        .channel(`room-sync-${room.id}`, {
+          config: { broadcast: { self: false } },
+        })
+        .on("broadcast", { event: "room_sync" }, scheduleRefresh)
+        .on(
+          "postgres_changes",
+          {
+            event: "*",
+            schema: "public",
+            table: "expenses",
+            filter: `room_id=eq.${room.id}`,
+          },
+          scheduleRefresh,
+        )
+        .on(
+          "postgres_changes",
+          {
+            event: "*",
+            schema: "public",
+            table: "expense_splits",
+          },
+          scheduleRefresh,
+        )
+        .on(
+          "postgres_changes",
+          {
+            event: "*",
+            schema: "public",
+            table: "room_members",
+            filter: `room_id=eq.${room.id}`,
+          },
+          scheduleRefresh,
+        )
+        .on(
+          "postgres_changes",
+          {
+            event: "UPDATE",
+            schema: "public",
+            table: "rooms",
+            filter: `id=eq.${room.id}`,
+          },
+          scheduleRefresh,
+        );
+
+      activeChannel = channel;
+      channelRef.current = channel;
+      channelSubscribedRef.current = false;
+
+      channel.subscribe((status) => {
+        if (cancelled) return;
         if (status === "SUBSCRIBED") {
+          channelSubscribedRef.current = true;
           if (hasSubscribedOnceRef.current) {
-            void refreshRoomData();
+            void refreshRef.current();
           }
           hasSubscribedOnceRef.current = true;
         } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          channelSubscribedRef.current = false;
           if (retryTimerRef.current) {
             clearTimeout(retryTimerRef.current);
           }
           retryTimerRef.current = setTimeout(() => {
-            setRealtimeRetryKey((k) => k + 1);
+            if (!cancelled) {
+              setRealtimeRetryKey((k) => k + 1);
+            }
           }, 2000);
         }
       });
+    }
+
+    void connectRealtime();
 
     return () => {
+      cancelled = true;
+      channelSubscribedRef.current = false;
       if (debounceTimerRef.current) {
         clearTimeout(debounceTimerRef.current);
       }
       if (retryTimerRef.current) {
         clearTimeout(retryTimerRef.current);
       }
-      supabase.removeChannel(channel);
+      if (activeChannel) {
+        if (channelRef.current === activeChannel) {
+          channelRef.current = null;
+        }
+        void supabase.removeChannel(activeChannel);
+      }
     };
-  }, [room.id, refreshRoomData, realtimeRetryKey]);
+  }, [room.id, realtimeRetryKey]);
 
-  // 2. Auto-sync when returning to app (visibilitychange, focus, online) with 1s throttle
+  // 2. Auto-sync when returning to app (visibilitychange, focus, online)
   useEffect(() => {
     function handleResumeSync() {
       if (document.visibilityState === "hidden") return;
-      const now = Date.now();
-      if (now - lastSyncRef.current < 1000) return;
-      void refreshRoomData();
+      void refreshRef.current();
     }
 
     document.addEventListener("visibilitychange", handleResumeSync);
@@ -281,7 +397,7 @@ export function RoomDataProvider({
       window.removeEventListener("focus", handleResumeSync);
       window.removeEventListener("online", handleResumeSync);
     };
-  }, [refreshRoomData]);
+  }, []);
 
   // 3. Listen to Service Worker PUSH_NAVIGATE messages (especially for iOS PWA)
   useEffect(() => {
@@ -292,7 +408,7 @@ export function RoomDataProvider({
     function handleSwMessage(event: MessageEvent) {
       const data = event.data as { type?: string; url?: string } | null;
       if (data?.type === "PUSH_NAVIGATE" && data.url) {
-        void refreshRoomData();
+        void refreshRef.current();
         router.push(data.url);
       }
     }
@@ -301,7 +417,7 @@ export function RoomDataProvider({
     return () => {
       navigator.serviceWorker.removeEventListener("message", handleSwMessage);
     };
-  }, [refreshRoomData, router]);
+  }, [router]);
 
   const optimisticUpdateRoom = useCallback(
     (patch: Partial<RoomInfo>) => {
@@ -421,7 +537,8 @@ export function RoomDataProvider({
           }
         }
 
-        void refreshRoomData();
+        notifyRoomUpdated("split_updated");
+        await refreshRef.current();
         return { error: null };
       } catch {
         setExpenses(prevExpenses);
@@ -433,7 +550,7 @@ export function RoomDataProvider({
       currentMember.id,
       currentMember.display_name,
       room.id,
-      refreshRoomData,
+      notifyRoomUpdated,
     ],
   );
 
@@ -465,14 +582,15 @@ export function RoomDataProvider({
           return { error: error.message || "Không thể xóa khoản chi này." };
         }
 
-        void refreshRoomData();
+        notifyRoomUpdated("expense_deleted");
+        await refreshRef.current();
         return { error: null };
       } catch {
         setExpenses(prevExpenses);
         return { error: "Có lỗi kết nối xảy ra." };
       }
     },
-    [expenses, refreshRoomData],
+    [expenses, notifyRoomUpdated],
   );
 
   const value = useMemo<RoomDataContextValue>(
@@ -486,6 +604,7 @@ export function RoomDataProvider({
       pushEnabled,
       setPushEnabled,
       refreshRoomData,
+      notifyRoomUpdated,
       optimisticUpdateRoom,
       optimisticUpdateSplitStatus,
       optimisticUpdateMember,
@@ -500,6 +619,7 @@ export function RoomDataProvider({
       expenses,
       pushEnabled,
       refreshRoomData,
+      notifyRoomUpdated,
       optimisticUpdateRoom,
       optimisticUpdateSplitStatus,
       optimisticUpdateMember,

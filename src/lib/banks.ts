@@ -7,6 +7,8 @@ export interface BankInfo {
   shortName: string;
   logo?: string;
   isWallet?: boolean;
+  autofillSupported?: boolean;
+  deeplinkSupported?: boolean;
 }
 
 export const VIETNAM_BANKS: BankInfo[] = [
@@ -27,6 +29,7 @@ export const VIETNAM_BANKS: BankInfo[] = [
     name: "Ngân hàng TMCP Quân đội",
     shortName: "MBBank",
     logo: "https://cdn.vietqr.io/img/MB.png",
+    autofillSupported: true,
   },
   {
     bin: "970436",
@@ -45,6 +48,7 @@ export const VIETNAM_BANKS: BankInfo[] = [
     name: "Ngân hàng TMCP Đầu tư và Phát triển Việt Nam",
     shortName: "BIDV",
     logo: "https://cdn.vietqr.io/img/BIDV.png",
+    autofillSupported: true,
   },
   {
     bin: "970407",
@@ -63,6 +67,7 @@ export const VIETNAM_BANKS: BankInfo[] = [
     name: "Ngân hàng TMCP Công thương Việt Nam",
     shortName: "VietinBank",
     logo: "https://cdn.vietqr.io/img/ICB.png",
+    autofillSupported: true,
   },
   {
     bin: "970416",
@@ -72,6 +77,7 @@ export const VIETNAM_BANKS: BankInfo[] = [
     name: "Ngân hàng TMCP Á Châu",
     shortName: "ACB",
     logo: "https://cdn.vietqr.io/img/ACB.png",
+    autofillSupported: true,
   },
   {
     bin: "970432",
@@ -99,6 +105,7 @@ export const VIETNAM_BANKS: BankInfo[] = [
     name: "Ngân hàng TMCP Sài Gòn Thương Tín",
     shortName: "Sacombank",
     logo: "https://cdn.vietqr.io/img/SACOMBANK.png",
+    deeplinkSupported: false,
   },
   {
     bin: "970405",
@@ -113,7 +120,7 @@ export const VIETNAM_BANKS: BankInfo[] = [
     bin: "970441",
     code: "VIB",
     vietqrCode: "vib",
-    appId: "vib",
+    appId: "vib-2",
     name: "Ngân hàng TMCP Quốc tế Việt Nam",
     shortName: "VIB",
     logo: "https://cdn.vietqr.io/img/VIB.png",
@@ -135,6 +142,7 @@ export const VIETNAM_BANKS: BankInfo[] = [
     name: "Ngân hàng TMCP Phương Đông",
     shortName: "OCB",
     logo: "https://cdn.vietqr.io/img/OCB.png",
+    autofillSupported: true,
   },
   {
     bin: "970426",
@@ -144,6 +152,7 @@ export const VIETNAM_BANKS: BankInfo[] = [
     name: "Ngân hàng TMCP Hàng Hải Việt Nam",
     shortName: "MSB",
     logo: "https://cdn.vietqr.io/img/MSB.png",
+    deeplinkSupported: false,
   },
   {
     bin: "970443",
@@ -175,7 +184,7 @@ export const VIETNAM_BANKS: BankInfo[] = [
 ];
 
 export const SENDER_BANK_APPS: BankInfo[] = VIETNAM_BANKS.filter(
-  (b) => !b.isWallet,
+  (b) => !b.isWallet && b.deeplinkSupported !== false,
 );
 
 export function isMoMoBin(bin: string | null | undefined): boolean {

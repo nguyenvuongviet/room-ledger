@@ -1,4 +1,4 @@
-import { getBankByBinOrCode, isMoMoBin, resolveVietQrBin } from "@/lib/banks";
+import { resolveVietQrBin } from "@/lib/banks";
 
 export interface VietQRParams {
   bankBin: string;
@@ -14,6 +14,7 @@ export interface BankDeepLinkParams {
   receiverAccountName?: string | null;
   amount: number;
   description: string;
+  callbackUrl?: string;
 }
 
 export interface MomoLinkParams {
@@ -218,7 +219,8 @@ export function buildVietQrProxyUrl({
 }
 
 /**
- * Builds standard VietQR Deep Link using short bank vietqrCode (e.g. @mb, @vcb, @momo).
+ * Builds standard VietQR Deep Link using 6-digit Napas BIN (e.g. @970422, @970436, @971025).
+ * Includes the required `url` callback parameter so dl.vietqr.io runs /pay/claim for autofill-supported apps (MB, ICB, BIDV, ACB, OCB).
  */
 export function buildBankDeepLink({
   senderAppCode,
@@ -227,6 +229,7 @@ export function buildBankDeepLink({
   receiverAccountName,
   amount,
   description,
+  callbackUrl,
 }: BankDeepLinkParams): string | null {
   if (!receiverBankBin || !receiverAccountNo) {
     return null;
@@ -235,13 +238,12 @@ export function buildBankDeepLink({
   const cleanAccountNo = receiverAccountNo.replace(/\s+/g, "");
   if (!cleanAccountNo) return null;
 
-  const receiverBank = getBankByBinOrCode(receiverBankBin);
-  const receiverBankCode = receiverBank?.vietqrCode;
-  if (!receiverBankCode) return null;
+  const resolvedBin = resolveVietQrBin(receiverBankBin);
+  if (!resolvedBin) return null;
 
   const params = new URLSearchParams();
   params.set("app", senderAppCode);
-  params.set("ba", `${cleanAccountNo}@${receiverBankCode}`);
+  params.set("ba", `${cleanAccountNo}@${resolvedBin}`);
   params.set("am", String(Math.round(amount)));
 
   const cleanNote = sanitizeTransferText(description, 25);
@@ -254,35 +256,36 @@ export function buildBankDeepLink({
     params.set("bn", cleanName);
   }
 
+  const resolvedCallback =
+    callbackUrl ||
+    (typeof window !== "undefined"
+      ? window.location.origin
+      : "https://room-ledger.vercel.app");
+  params.set("url", resolvedCallback);
+
   return `https://dl.vietqr.io/pay?${params.toString()}`;
 }
 
 /**
- * Builds MoMo payment link (nhantien.momo.vn for MoMo wallets, or dl.vietqr.io?app=momo for bank accounts).
+ * Builds MoMo payment link:
+ * - Receiver uses MoMo (971025): https://nhantien.momo.vn/{phone}/{amount}
+ * - Receiver uses another bank: momo:// (dl.vietqr.io returns HTTP 404 for app=momo)
  */
 export function buildMomoLink({
   receiverBankBin,
   receiverAccountNo,
-  receiverAccountName,
   amount,
-  description,
 }: MomoLinkParams): string | null {
   if (!receiverAccountNo) return null;
   const cleanAccountNo = receiverAccountNo.replace(/\s+/g, "");
   if (!cleanAccountNo) return null;
 
-  if (isMoMoBin(receiverBankBin)) {
+  const resolvedBin = resolveVietQrBin(receiverBankBin);
+  if (resolvedBin === "971025") {
     return `https://nhantien.momo.vn/${cleanAccountNo}/${Math.round(amount)}`;
   }
 
-  return buildBankDeepLink({
-    senderAppCode: "momo",
-    receiverBankBin,
-    receiverAccountNo: cleanAccountNo,
-    receiverAccountName,
-    amount,
-    description,
-  });
+  return "momo://";
 }
 
 /**

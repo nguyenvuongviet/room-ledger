@@ -11,7 +11,7 @@ import {
   UserPlus,
   Wallet,
 } from "lucide-react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { Suspense, useState, type FormEvent } from "react";
 
 type AuthTab = "login" | "register";
@@ -42,7 +42,6 @@ function mapAuthError(message: string): string {
 }
 
 function LoginFormContent() {
-  const router = useRouter();
   const searchParams = useSearchParams();
   const safeNext = getSafeNext(searchParams.get("next"));
   const isInviteRedirect = Boolean(safeNext?.startsWith("/join/"));
@@ -88,8 +87,8 @@ function LoginFormContent() {
           return;
         }
 
-        router.push(target);
-        router.refresh();
+        window.location.replace(target);
+        return;
       } else {
         const { data, error: signUpError } = await supabase.auth.signUp({
           email: trimmedEmail,
@@ -102,8 +101,8 @@ function LoginFormContent() {
         }
 
         if (data.session) {
-          router.push(target);
-          router.refresh();
+          window.location.replace(target);
+          return;
         } else {
           setNotice(
             "Tạo tài khoản thành công! Vui lòng kiểm tra email để xác nhận trước khi đăng nhập.",

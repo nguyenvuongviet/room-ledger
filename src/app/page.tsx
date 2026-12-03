@@ -39,6 +39,8 @@ async function HomeRedirect() {
   return null;
 }
 
+export const instant = false;
+
 export default function HomePage() {
   return (
     <Suspense fallback={<div className="min-h-dvh" />}>

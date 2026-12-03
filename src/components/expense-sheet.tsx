@@ -34,7 +34,13 @@ const SUGGESTED_TITLES = [
 type SplitMode = "equal" | "custom";
 
 export function ExpenseSheet({ open, onClose }: ExpenseSheetProps) {
-  const { room, activeMembers, currentMember, refreshRoomData } = useRoomData();
+  const {
+    room,
+    activeMembers,
+    currentMember,
+    refreshRoomData,
+    notifyRoomUpdated,
+  } = useRoomData();
   const roomId = room.id;
   const currentMemberId = currentMember.id;
   const [totalAmount, setTotalAmount] = useState(0);
@@ -140,22 +146,42 @@ export function ExpenseSheet({ open, onClose }: ExpenseSheetProps) {
         return;
       }
 
-      const targetMemberIds = pSplits
-        .map((s) => s.member_id)
-        .filter((id) => id !== currentMemberId);
+      const debtorMemberIds = pSplits
+        .filter(
+          (s) =>
+            s.amount > 0 &&
+            s.member_id !== paidBy &&
+            s.member_id !== currentMemberId,
+        )
+        .map((s) => s.member_id);
 
-      if (targetMemberIds.length > 0) {
+      const formattedTotal = formatVND(Math.round(totalAmount));
+      const cleanTitle = title.trim();
+
+      if (debtorMemberIds.length > 0) {
         triggerPushNotification({
           roomId,
-          targetMemberIds,
+          targetMemberIds: debtorMemberIds,
           title: `${currentMember.display_name} vừa ghi khoản chi mới`,
-          body: `${title.trim()} (${formatVND(Math.round(totalAmount))}) — Bấm xem phần chia của bạn`,
+          body: `${cleanTitle} (${formattedTotal}) — Bấm xem phần chia của bạn`,
           url: `/room/${roomId}`,
           tag: `expense-new-${roomId}`,
         });
       }
 
+      if (paidBy !== currentMemberId) {
+        triggerPushNotification({
+          roomId,
+          targetMemberIds: [paidBy],
+          title: `${currentMember.display_name} vừa ghi hộ khoản bạn đã ứng`,
+          body: `${cleanTitle} (${formattedTotal}) — Đã thêm vào sổ phòng`,
+          url: `/room/${roomId}`,
+          tag: `expense-payer-${roomId}`,
+        });
+      }
+
       await refreshRoomData();
+      notifyRoomUpdated("expense_created");
       onClose();
     } catch {
       setError("Có lỗi kết nối xảy ra. Vui lòng thử lại.");

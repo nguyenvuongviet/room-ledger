@@ -117,16 +117,18 @@ export function PaymentSheet({
   const bankDeepLinkUrl = useMemo(() => {
     if (!split) return null;
     return buildBankDeepLink({
-      senderAppCode: selectedSenderBank.vietqrCode,
+      senderAppCode: selectedSenderBank.appId,
       receiverBankBin: toMember?.bank_bin,
       receiverAccountNo: toMember?.bank_account_no,
       receiverAccountName: toMember?.bank_account_name,
       amount: split.amount,
       description: transferDesc,
+      callbackUrl:
+        typeof window !== "undefined" ? window.location.href : undefined,
     });
   }, [
     split,
-    selectedSenderBank.vietqrCode,
+    selectedSenderBank.appId,
     toMember?.bank_bin,
     toMember?.bank_account_no,
     toMember?.bank_account_name,
@@ -254,6 +256,98 @@ export function PaymentSheet({
     }
 
     onClose();
+  }
+
+  function renderQrActionsBar() {
+    if (!vietQrSvgUrl && !qrValue) return null;
+    return (
+      <div className="grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          onClick={() => setShowQR((prev) => !prev)}
+          className="flex items-center justify-center gap-1.5 rounded-2xl border border-slate-200/80 bg-white/90 px-3 py-2.5 text-xs font-semibold text-slate-700 transition-all hover:bg-white active:scale-[0.97]"
+        >
+          <QrCode className="h-4 w-4 text-slate-600" />
+          <span>{showQR ? "Ẩn mã QR" : "Xem QR"}</span>
+        </button>
+
+        <button
+          type="button"
+          disabled={savingQR}
+          onClick={() => void handleSaveQRImage()}
+          className="flex items-center justify-center gap-1.5 rounded-2xl border border-sky-200/90 bg-sky-500/15 px-3 py-2.5 text-xs font-semibold text-[#0066D6] transition-all hover:bg-sky-500/20 active:scale-[0.97] disabled:opacity-60"
+        >
+          {savingQR ? (
+            <>
+              <Loader2 className="h-4 w-4 animate-spin" />
+              <span>Đang tải...</span>
+            </>
+          ) : (
+            <>
+              <Download className="h-4 w-4" />
+              <span>Tải ảnh QR</span>
+            </>
+          )}
+        </button>
+      </div>
+    );
+  }
+
+  function renderQrExpandedCard() {
+    if (!showQR || (!vietQrSvgUrl && !qrValue)) return null;
+    return (
+      <div className="space-y-3 rounded-3xl border border-white/90 bg-white/90 p-3.5 text-center shadow-sm">
+        <div className="flex flex-col items-center">
+          {vietQrSvgUrl && !qrImgFailed ? (
+            <img
+              src={vietQrSvgUrl}
+              alt={`Mã VietQR chuyển cho ${toMember?.display_name ?? "người nhận"}`}
+              onError={() => setQrImgFailed(true)}
+              className="h-auto w-full max-w-65 rounded-2xl border border-slate-100 bg-white"
+            />
+          ) : (
+            <div className="inline-block rounded-2xl border border-slate-100 bg-white p-3 shadow-xs">
+              <QRCodeCanvas
+                value={qrValue}
+                size={196}
+                level="M"
+                includeMargin={false}
+              />
+            </div>
+          )}
+        </div>
+
+        <div className="flex items-center justify-center gap-2">
+          <button
+            type="button"
+            onClick={() => copyNonBlocking(transferDesc, "Đã copy nội dung CK")}
+            className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 active:scale-[0.97]"
+          >
+            <Copy className="h-3.5 w-3.5 text-slate-500" />
+            <span>Copy nội dung</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={savingQR}
+            onClick={() => void handleSaveQRImage()}
+            className="inline-flex items-center gap-1.5 rounded-full bg-sky-500/12 px-4 py-2 text-xs font-semibold text-[#0066D6] transition-colors hover:bg-sky-500/20 active:scale-[0.97] disabled:opacity-60"
+          >
+            {savingQR ? (
+              <>
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <span>Đang tải...</span>
+              </>
+            ) : (
+              <>
+                <Download className="h-3.5 w-3.5" />
+                <span>Tải ảnh QR</span>
+              </>
+            )}
+          </button>
+        </div>
+      </div>
+    );
   }
 
   if (!open || !split) return null;
@@ -410,9 +504,15 @@ export function PaymentSheet({
 
                 {/* Sender Bank App Grid */}
                 <div>
-                  <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
-                    Chọn app ngân hàng trên máy bạn
-                  </p>
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                      Chọn app ngân hàng trên máy bạn
+                    </p>
+                    <span className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-700">
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                      Tự điền sẵn
+                    </span>
+                  </div>
                   <div className="grid grid-cols-4 gap-1.5">
                     {SENDER_BANK_APPS.slice(0, 12).map((app) => {
                       const active = senderAppCode === app.vietqrCode;
@@ -423,12 +523,18 @@ export function PaymentSheet({
                           key={app.vietqrCode}
                           type="button"
                           onClick={() => handleSelectSenderApp(app.vietqrCode)}
-                          className={`flex flex-col items-center justify-center rounded-xl border px-1.5 py-2 text-center transition-all duration-200 active:scale-[0.97] ${
+                          className={`relative flex flex-col items-center justify-center rounded-xl border px-1.5 py-2 text-center transition-all duration-200 active:scale-[0.97] ${
                             active
                               ? "border-[#007AFF] bg-sky-500/15 text-[#0066D6] shadow-2xs"
                               : "border-white/80 bg-white/70 text-slate-600 hover:bg-white"
                           }`}
                         >
+                          {app.autofillSupported && (
+                            <span
+                              title="Hỗ trợ tự điền thông tin"
+                              className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-emerald-500"
+                            />
+                          )}
                           {showLogo ? (
                             <img
                               src={app.logo}
@@ -454,9 +560,14 @@ export function PaymentSheet({
                   </div>
                 </div>
 
-                {/* Synchronous Deep Link Anchor (never await before navigation) */}
+                {/* Prominent "Xem QR" & "Tải ảnh QR" buttons right above deep-link CTA */}
+                {renderQrActionsBar()}
+                {renderQrExpandedCard()}
+
+                {/* Synchronous Universal Link Anchor (target="_blank" exits iOS PWA webview) */}
                 <a
                   href={bankDeepLinkUrl}
+                  target="_blank"
                   rel="noopener noreferrer"
                   onClick={() =>
                     copyNonBlocking(
@@ -470,78 +581,15 @@ export function PaymentSheet({
                   Mở app {selectedSenderBank.shortName} để chuyển
                 </a>
 
-                {/* Xem QR Button & Expanded VietQR Card */}
-                {(vietQrSvgUrl || qrValue) && (
-                  <div className="space-y-3">
-                    <button
-                      type="button"
-                      onClick={() => setShowQR((prev) => !prev)}
-                      className="flex w-full items-center justify-center gap-1.5 rounded-2xl border border-slate-200/80 bg-slate-100/80 px-4 py-2.5 text-xs font-semibold text-[#0066D6] transition-all hover:bg-white active:scale-[0.97]"
-                    >
-                      <QrCode className="h-4 w-4" />
-                      {showQR ? "Ẩn mã QR" : "Xem QR"}
-                    </button>
-
-                    {showQR && (
-                      <div className="space-y-3 rounded-3xl border border-white/90 bg-white/90 p-3.5 text-center shadow-sm">
-                        <div className="flex flex-col items-center">
-                          {vietQrSvgUrl && !qrImgFailed ? (
-                            <img
-                              src={vietQrSvgUrl}
-                              alt={`Mã VietQR chuyển cho ${toMember?.display_name ?? "người nhận"}`}
-                              onError={() => setQrImgFailed(true)}
-                              className="h-auto w-full max-w-65 rounded-2xl border border-slate-100 bg-white"
-                            />
-                          ) : (
-                            <div className="inline-block rounded-2xl border border-slate-100 bg-white p-3 shadow-xs">
-                              <QRCodeCanvas
-                                value={qrValue}
-                                size={196}
-                                level="M"
-                                includeMargin={false}
-                              />
-                            </div>
-                          )}
-                        </div>
-
-                        <div className="flex items-center justify-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              copyNonBlocking(
-                                transferDesc,
-                                "Đã copy nội dung CK",
-                              )
-                            }
-                            className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 active:scale-[0.97]"
-                          >
-                            <Copy className="h-3.5 w-3.5 text-slate-500" />
-                            <span>Copy nội dung</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            disabled={savingQR}
-                            onClick={() => void handleSaveQRImage()}
-                            className="inline-flex items-center gap-1.5 rounded-full bg-sky-500/12 px-4 py-2 text-xs font-semibold text-[#0066D6] transition-colors hover:bg-sky-500/20 active:scale-[0.97] disabled:opacity-60"
-                          >
-                            {savingQR ? (
-                              <>
-                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                <span>Đang tải...</span>
-                              </>
-                            ) : (
-                              <>
-                                <Download className="h-3.5 w-3.5" />
-                                <span>Tải ảnh QR</span>
-                              </>
-                            )}
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
+                <p className="px-1 text-center text-[11px] leading-relaxed text-slate-500">
+                  {selectedSenderBank.autofillSupported
+                    ? `${selectedSenderBank.shortName} hỗ trợ tự điền sẵn qua VietQR (nếu bị FaceID làm mất thông tin, hãy bấm `
+                    : `${selectedSenderBank.shortName} chưa hỗ trợ tự điền qua link web — hãy bấm `}
+                  <strong>Tải ảnh QR</strong>
+                  {selectedSenderBank.autofillSupported
+                    ? " rồi quét từ thư viện ảnh)."
+                    : " rồi chọn Quét QR từ thư viện ảnh để tự điền đủ 100%."}
+                </p>
 
                 {/* Claim Status */}
                 <button
@@ -590,13 +638,17 @@ export function PaymentSheet({
                   </p>
                 </div>
 
+                {renderQrActionsBar()}
+                {renderQrExpandedCard()}
+
                 <a
                   href={momoLinkUrl}
+                  target="_blank"
                   rel="noopener noreferrer"
                   onClick={() =>
                     copyNonBlocking(
-                      toMember?.bank_account_no ?? "",
-                      `Đã copy ${hasMoMoDirect ? "SĐT MoMo" : "STK"} & nội dung "${transferDesc}"`,
+                      transferDesc,
+                      `Đã copy nội dung "${transferDesc}"`,
                     )
                   }
                   className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#D82D8B] px-4 py-3.5 text-sm font-semibold text-white shadow-lg shadow-pink-500/25 transition-all duration-200 hover:brightness-105 active:scale-[0.97]"
@@ -604,6 +656,16 @@ export function PaymentSheet({
                   <ExternalLink className="h-4 w-4" />
                   Mở ví MoMo thanh toán
                 </a>
+
+                <p className="px-1 text-center text-[11px] leading-relaxed text-slate-500">
+                  {selectedSenderBank.autofillSupported
+                    ? `${selectedSenderBank.shortName} hỗ trợ tự điền sẵn qua VietQR (nếu bị FaceID làm mất thông tin, hãy bấm `
+                    : `${selectedSenderBank.shortName} chưa hỗ trợ tự điền qua link web — hãy bấm `}
+                  <strong>Tải ảnh QR</strong>
+                  {selectedSenderBank.autofillSupported
+                    ? " rồi quét từ thư viện ảnh)."
+                    : " rồi chọn Quét QR từ thư viện ảnh để tự điền đủ 100%."}
+                </p>
 
                 <button
                   type="button"

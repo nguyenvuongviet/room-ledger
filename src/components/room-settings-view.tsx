@@ -49,6 +49,7 @@ export function RoomSettingsView() {
     expenses,
     pushEnabled,
     setPushEnabled,
+    notifyRoomUpdated,
     optimisticUpdateRoom,
     optimisticUpdateMember,
   } = useRoomData();
@@ -76,6 +77,32 @@ export function RoomSettingsView() {
   const [awayUntil, setAwayUntil] = useState(
     currentMember?.away_until ? currentMember.away_until.slice(0, 10) : "",
   );
+
+  // Sync profile form inputs whenever currentMember changes (e.g. account switch or realtime update)
+  useEffect(() => {
+    setDisplayName(currentMember?.display_name ?? "");
+    setBankBin(currentMember?.bank_bin ?? "");
+    setBankAccountNo(currentMember?.bank_account_no ?? "");
+    setBankAccountName(currentMember?.bank_account_name ?? "");
+    setIsAway(currentMember?.is_away ?? false);
+    setAwayUntil(
+      currentMember?.away_until ? currentMember.away_until.slice(0, 10) : "",
+    );
+  }, [
+    currentMember?.id,
+    currentMember?.display_name,
+    currentMember?.bank_bin,
+    currentMember?.bank_account_no,
+    currentMember?.bank_account_name,
+    currentMember?.is_away,
+    currentMember?.away_until,
+  ]);
+
+  useEffect(() => {
+    if (!editingRoomName) {
+      setRoomNameDraft(room.name);
+    }
+  }, [room.name, editingRoomName]);
 
   const [saving, setSaving] = useState(false);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
@@ -215,6 +242,7 @@ export function RoomSettingsView() {
       }
 
       optimisticUpdateMember(patch);
+      notifyRoomUpdated("room_or_member_updated");
       setSaveNotice("Đã lưu cài đặt hồ sơ của bạn.");
     } catch {
       setSaveError("Có lỗi kết nối xảy ra.");
@@ -305,6 +333,7 @@ export function RoomSettingsView() {
       }
 
       optimisticUpdateRoom({ name: trimmed });
+      notifyRoomUpdated("room_or_member_updated");
       setEditingRoomName(false);
     } catch {
       setRoomNameError("Có lỗi kết nối xảy ra.");
@@ -329,6 +358,7 @@ export function RoomSettingsView() {
         return;
       }
 
+      notifyRoomUpdated("room_or_member_updated");
       document.cookie = "sotro_last_room_id=; path=/; max-age=0; samesite=lax";
       router.push("/");
       router.refresh();
@@ -340,10 +370,12 @@ export function RoomSettingsView() {
   }
 
   async function handleLogout() {
+    document.cookie =
+      "sotro_last_room_id=; path=/; max-age=0; samesite=lax";
     const supabase = createClient();
+    await supabase.removeAllChannels();
     await supabase.auth.signOut();
-    router.push("/login");
-    router.refresh();
+    window.location.replace("/login");
   }
 
   return (
@@ -569,7 +601,11 @@ export function RoomSettingsView() {
           </div>
         )}
 
-        <form onSubmit={handleSaveProfile} className="space-y-4">
+        <form
+          key={currentMember?.id || "no-member"}
+          onSubmit={handleSaveProfile}
+          className="space-y-4"
+        >
           <div>
             <label
               htmlFor="settings-display-name"
