@@ -1,15 +1,5 @@
-export interface BankInfo {
-  bin: string;
-  code: string;
-  vietqrCode: string;
-  appId: string;
-  name: string;
-  shortName: string;
-  logo?: string;
-  isWallet?: boolean;
-  autofillSupported?: boolean;
-  deeplinkSupported?: boolean;
-}
+import type { BankInfo } from "@/types";
+export type { BankInfo };
 
 export const VIETNAM_BANKS: BankInfo[] = [
   {
@@ -29,7 +19,6 @@ export const VIETNAM_BANKS: BankInfo[] = [
     name: "Ngân hàng TMCP Quân đội",
     shortName: "MBBank",
     logo: "https://cdn.vietqr.io/img/MB.png",
-    autofillSupported: true,
   },
   {
     bin: "970436",
@@ -48,7 +37,6 @@ export const VIETNAM_BANKS: BankInfo[] = [
     name: "Ngân hàng TMCP Đầu tư và Phát triển Việt Nam",
     shortName: "BIDV",
     logo: "https://cdn.vietqr.io/img/BIDV.png",
-    autofillSupported: true,
   },
   {
     bin: "970407",
@@ -67,7 +55,6 @@ export const VIETNAM_BANKS: BankInfo[] = [
     name: "Ngân hàng TMCP Công thương Việt Nam",
     shortName: "VietinBank",
     logo: "https://cdn.vietqr.io/img/ICB.png",
-    autofillSupported: true,
   },
   {
     bin: "970416",
@@ -77,7 +64,6 @@ export const VIETNAM_BANKS: BankInfo[] = [
     name: "Ngân hàng TMCP Á Châu",
     shortName: "ACB",
     logo: "https://cdn.vietqr.io/img/ACB.png",
-    autofillSupported: true,
   },
   {
     bin: "970432",
@@ -142,7 +128,6 @@ export const VIETNAM_BANKS: BankInfo[] = [
     name: "Ngân hàng TMCP Phương Đông",
     shortName: "OCB",
     logo: "https://cdn.vietqr.io/img/OCB.png",
-    autofillSupported: true,
   },
   {
     bin: "970426",
@@ -219,15 +204,4 @@ export function getBankByBinOrCode(
       bank.vietqrCode.toUpperCase() === normalized ||
       bank.code.toUpperCase() === normalized,
   );
-}
-
-export function getBankByBin(
-  bin: string | null | undefined,
-): BankInfo | undefined {
-  return getBankByBinOrCode(bin);
-}
-
-export function isPhoneNumber(value: string | null | undefined): boolean {
-  if (!value) return false;
-  return /^0\d{9}$/.test(value.trim());
 }

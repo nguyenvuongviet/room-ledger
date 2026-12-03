@@ -33,7 +33,7 @@ export function RoomSwitcherSheet({ open, onClose }: RoomSwitcherSheetProps) {
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md max-h-[85dvh] overflow-y-auto rounded-t-4xl border-t border-white bg-white/92 px-5 pb-8 pt-3.5 shadow-[0_-16px_48px_rgba(15,23,42,0.16)] backdrop-blur-3xl"
+        className="liquid-glass-sheet w-full max-w-md max-h-[85dvh] overflow-y-auto rounded-t-4xl px-5 pb-8 pt-3.5"
         onClick={(e) => e.stopPropagation()}
       >
         {/* iOS Grabber */}

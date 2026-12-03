@@ -1,3 +1,7 @@
+export type SplitStatus = "unpaid" | "claimed" | "confirmed";
+export type PaymentMethod = "bank" | "momo" | "cash";
+export type MemberRole = "owner" | "member";
+
 export interface RoomInfo {
   id: string;
   name: string;
@@ -8,7 +12,7 @@ export interface MyRoomSummary {
   id: string;
   name: string;
   invite_code: string;
-  role: string;
+  role: MemberRole | string;
   display_name: string;
 }
 
@@ -17,7 +21,7 @@ export interface RoomMember {
   room_id: string;
   user_id: string;
   display_name: string;
-  role: string;
+  role: MemberRole | string;
   is_away: boolean;
   away_until: string | null;
   bank_bin: string | null;
@@ -26,18 +30,6 @@ export interface RoomMember {
   left_at: string | null;
   created_at: string;
 }
-
-export interface SettlementCycle {
-  id: string;
-  room_id: string;
-  name: string;
-  status: "open" | "settling" | "closed";
-  closed_at: string | null;
-  created_at: string;
-}
-
-export type SplitStatus = "unpaid" | "claimed" | "confirmed";
-export type PaymentMethod = "bank" | "momo" | "cash";
 
 export interface ExpenseSplit {
   id: string;
@@ -74,14 +66,32 @@ export interface ExpenseAuditLog {
   created_at: string;
 }
 
-export interface SettlementTransferRecord {
-  id: string;
-  cycle_id: string;
-  from_member_id: string;
-  to_member_id: string;
-  amount: number;
-  transfer_code: string;
-  status: "pending" | "claimed" | "confirmed";
-  proof_url: string | null;
-  updated_at: string;
+export interface BankInfo {
+  bin: string;
+  code: string;
+  vietqrCode: string;
+  appId: string;
+  name: string;
+  shortName: string;
+  logo?: string;
+  isWallet?: boolean;
+  deeplinkSupported?: boolean;
+}
+
+export interface YearMonth {
+  year: number;
+  month: number; // 1..12
+}
+
+export interface RoomInitialData {
+  room: RoomInfo;
+  myRooms: MyRoomSummary[];
+  members: RoomMember[];
+  currentMemberId: string;
+  expenses: ExpenseItem[];
+}
+
+export interface ActionResult<T = undefined> {
+  data: T | null;
+  error: string | null;
 }

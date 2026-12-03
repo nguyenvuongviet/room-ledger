@@ -1,5 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
-import { NextResponse } from "next/server";
+import { NextResponse, connection } from "next/server";
 import * as webpush from "web-push";
 
 interface SendPushBody {
@@ -19,6 +19,7 @@ interface PushSubRow {
 }
 
 export async function POST(request: Request) {
+  await connection();
   const supabase = await createClient();
   const {
     data: { user },
@@ -48,14 +49,23 @@ export async function POST(request: Request) {
   }
 
   if (
-    !payload.roomId ||
+    typeof payload.roomId !== "string" ||
+    !payload.roomId.trim() ||
     !Array.isArray(payload.targetMemberIds) ||
     payload.targetMemberIds.length === 0 ||
-    !payload.title ||
-    !payload.body
+    payload.targetMemberIds.some((id) => typeof id !== "string" || !id.trim()) ||
+    typeof payload.title !== "string" ||
+    !payload.title.trim() ||
+    typeof payload.body !== "string" ||
+    !payload.body.trim()
   ) {
     return NextResponse.json({ sent: 0, failed: 0, total: 0 });
   }
+
+  const safeUrl =
+    typeof payload.url === "string" && payload.url.startsWith("/")
+      ? payload.url
+      : `/room/${payload.roomId}`;
 
   const { data: subsData, error: rpcError } = await supabase.rpc(
     "get_room_push_subscriptions",
@@ -68,7 +78,7 @@ export async function POST(request: Request) {
 
   if (rpcError) {
     return NextResponse.json(
-      { error: rpcError.message || "Failed to fetch subscriptions" },
+      { error: "Failed to fetch subscriptions" },
       { status: 500 },
     );
   }
@@ -79,10 +89,13 @@ export async function POST(request: Request) {
   }
 
   const notificationPayload = JSON.stringify({
-    title: payload.title,
-    body: payload.body,
-    url: payload.url || `/room/${payload.roomId}`,
-    tag: payload.tag || "so-tro-notification",
+    title: payload.title.slice(0, 120),
+    body: payload.body.slice(0, 300),
+    url: safeUrl,
+    tag:
+      typeof payload.tag === "string" && payload.tag.trim()
+        ? payload.tag.slice(0, 80)
+        : "so-tro-notification",
   });
 
   const results = await Promise.allSettled(

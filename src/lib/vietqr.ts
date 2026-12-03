@@ -40,17 +40,6 @@ function formatTLV(tag: string, value: string): string {
   return `${tag}${length}${value}`;
 }
 
-export function stripVietnameseDiacritics(input: string): string {
-  return input
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/đ/g, "d")
-    .replace(/Đ/g, "D")
-    .replace(/[^a-zA-Z0-9\s._-]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
 /**
  * Strips Vietnamese diacritics and keeps only [A-Za-z0-9 ] up to maxLength.
  */

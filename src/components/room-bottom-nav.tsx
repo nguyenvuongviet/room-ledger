@@ -44,18 +44,7 @@ export function RoomBottomNav({ roomId }: RoomBottomNavProps) {
       aria-label="Điều hướng phòng"
       className="fixed bottom-4 left-1/2 z-40 w-[calc(100%-24px)] max-w-105 -translate-x-1/2"
     >
-      <div
-        className="glass-dock grid grid-cols-4 items-center gap-1 rounded-[28px] p-1.5"
-        style={{
-          background:
-            "linear-gradient(135deg, rgba(255, 255, 255, 0.68) 0%, rgba(255, 255, 255, 0.42) 100%)",
-          backdropFilter: "blur(32px) saturate(220%)",
-          WebkitBackdropFilter: "blur(32px) saturate(220%)",
-          border: "1.5px solid rgba(255, 255, 255, 0.85)",
-          boxShadow:
-            "0 18px 42px -8px rgba(15, 23, 42, 0.24), 0 0 0 1px rgba(15, 23, 42, 0.06), inset 0 1.5px 1px rgba(255, 255, 255, 0.98), inset 0 -1px 1px rgba(255, 255, 255, 0.35)",
-        }}
-      >
+      <div className="glass-dock grid grid-cols-4 items-center gap-1 rounded-[28px] p-1.5">
         {items.map((item) => {
           const Icon = item.icon;
           return (

@@ -1,7 +1,10 @@
 "use client";
 
 import { BankPicker } from "@/components/bank-picker";
+import { useIsClient } from "@/hooks";
+import { setLastRoomCookie } from "@/lib/cookies";
 import { createClient } from "@/lib/supabase/client";
+import { signOutAndRedirect } from "@/lib/supabase/room-service";
 import {
   ArrowLeft,
   ArrowRight,
@@ -45,11 +48,25 @@ function extractRoomId(data: unknown): string | null {
 function OnboardingContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const isClient = useIsClient();
   const invitedCodeParam = searchParams.get("code")?.trim().toUpperCase() ?? "";
   const tabParam = searchParams.get("tab");
-  const [tab, setTab] = useState<OnboardingTab>(
-    invitedCodeParam || tabParam === "join" ? "join" : "create",
-  );
+  const paramSignature = `${invitedCodeParam}|${tabParam ?? ""}`;
+
+  const [tabOverride, setTabOverride] = useState<{
+    sig: string;
+    tab: OnboardingTab;
+  } | null>(null);
+  const tab: OnboardingTab =
+    tabOverride?.sig === paramSignature
+      ? tabOverride.tab
+      : invitedCodeParam || tabParam === "join"
+        ? "join"
+        : "create";
+
+  function setTab(next: OnboardingTab) {
+    setTabOverride({ sig: paramSignature, tab: next });
+  }
 
   const [hasActiveRoom, setHasActiveRoom] = useState(false);
 
@@ -59,35 +76,57 @@ function OnboardingContent() {
   const [bankAccountName, setBankAccountName] = useState("");
   const [showBankFields, setShowBankFields] = useState(false);
 
+  const clientNow = isClient ? new Date() : null;
+  const defaultMonth = clientNow ? clientNow.getMonth() + 1 : null;
+  const defaultYear = clientNow ? clientNow.getFullYear() : 2026;
+
   const [roomName, setRoomName] = useState("");
-  const [cycleName, setCycleName] = useState("");
-  const [selectedMonth, setSelectedMonth] = useState<number | null>(null);
-  const [selectedYear, setSelectedYear] = useState<number>(2026);
+  const [cycleNameDraft, setCycleNameDraft] = useState<string | null>(null);
+  const [selectedMonthOverride, setSelectedMonthOverride] = useState<
+    number | null
+  >(null);
+  const [selectedYearOverride, setSelectedYearOverride] = useState<
+    number | null
+  >(null);
   const [monthPickerOpen, setMonthPickerOpen] = useState(false);
 
-  useEffect(() => {
-    const now = new Date();
-    const m = now.getMonth() + 1;
-    const y = now.getFullYear();
-    setSelectedMonth((prev) => prev ?? m);
-    setSelectedYear(y);
-    setCycleName((prev) => prev || formatCycleLabel(m, y));
-  }, []);
+  const selectedMonth = selectedMonthOverride ?? defaultMonth;
+  const selectedYear = selectedYearOverride ?? defaultYear;
+  const cycleName =
+    cycleNameDraft ??
+    (selectedMonth !== null
+      ? formatCycleLabel(selectedMonth, selectedYear)
+      : "");
 
-  const [inviteCode, setInviteCode] = useState(() =>
-    invitedCodeParam.slice(0, 6),
-  );
+  function setSelectedYear(
+    next: number | ((prev: number) => number),
+  ): void {
+    setSelectedYearOverride((prev) => {
+      const base = prev ?? defaultYear;
+      return typeof next === "function" ? next(base) : next;
+    });
+  }
+
+  function setCycleName(value: string): void {
+    setCycleNameDraft(value);
+  }
+
+  const [inviteCodeOverride, setInviteCodeOverride] = useState<{
+    sig: string;
+    code: string;
+  } | null>(null);
+  const inviteCode =
+    inviteCodeOverride?.sig === paramSignature
+      ? inviteCodeOverride.code
+      : invitedCodeParam.slice(0, 6);
+
+  function setInviteCode(next: string): void {
+    setInviteCodeOverride({ sig: paramSignature, code: next });
+  }
+
   const [loading, setLoading] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (invitedCodeParam) {
-      setTab("join");
-      setInviteCode(invitedCodeParam.slice(0, 6));
-    } else if (tabParam === "join" || tabParam === "create") {
-      setTab(tabParam);
-    }
-  }, [invitedCodeParam, tabParam]);
 
   // Check if user already belongs to an active room & pre-fill profile fields
   useEffect(() => {
@@ -125,17 +164,14 @@ function OnboardingContent() {
   }, []);
 
   async function handleLogout() {
-    document.cookie =
-      "sotro_last_room_id=; path=/; max-age=0; samesite=lax";
-    const supabase = createClient();
-    await supabase.removeAllChannels();
-    await supabase.auth.signOut();
-    window.location.replace("/login");
+    if (loggingOut) return;
+    setLoggingOut(true);
+    await signOutAndRedirect();
   }
 
   function handleSelectMonth(month: number) {
-    setSelectedMonth(month);
-    setCycleName(formatCycleLabel(month, selectedYear));
+    setSelectedMonthOverride(month);
+    setCycleNameDraft(formatCycleLabel(month, selectedYear));
     setMonthPickerOpen(false);
   }
 
@@ -198,7 +234,7 @@ function OnboardingContent() {
           return;
         }
 
-        document.cookie = `sotro_last_room_id=${roomId}; path=/; max-age=31536000; samesite=lax`;
+        setLastRoomCookie(roomId);
         router.push(`/room/${roomId}`);
         router.refresh();
       } else {
@@ -263,7 +299,7 @@ function OnboardingContent() {
           // Non-blocking fallback to postgres_changes
         }
 
-        document.cookie = `sotro_last_room_id=${roomId}; path=/; max-age=31536000; samesite=lax`;
+        setLastRoomCookie(roomId);
         router.push(`/room/${roomId}`);
         router.refresh();
       }
@@ -305,8 +341,9 @@ function OnboardingContent() {
         <button
           type="button"
           onClick={handleLogout}
+          disabled={loggingOut}
           title="Đăng xuất"
-          className="liquid-glass-pill flex h-10 w-10 items-center justify-center rounded-2xl text-slate-500 transition-all hover:bg-white hover:text-slate-900 active:scale-[0.97]"
+          className="liquid-glass-pill flex h-10 w-10 items-center justify-center rounded-2xl text-slate-500 transition-all hover:bg-white hover:text-slate-900 active:scale-[0.97] disabled:opacity-60"
         >
           <LogOut className="h-4 w-4" />
         </button>

@@ -1,3 +1,4 @@
+import { LAST_ROOM_COOKIE_NAME } from "@/lib/cookies";
 import { createClient } from "@/lib/supabase/server";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
@@ -29,7 +30,7 @@ async function HomeRedirect() {
   }
 
   const cookieStore = await cookies();
-  const lastRoomId = cookieStore.get("sotro_last_room_id")?.value;
+  const lastRoomId = cookieStore.get(LAST_ROOM_COOKIE_NAME)?.value;
 
   if (lastRoomId && activeRooms.some((m) => m.room_id === lastRoomId)) {
     redirect(`/room/${lastRoomId}`);

@@ -41,3 +41,22 @@ export function formatShortDateTime(isoString: string): string {
   });
   return `${dayMonth}, ${time}`;
 }
+
+export function formatCompactVND(amount: number): string {
+  if (amount <= 0) return "0";
+  if (amount >= 1_000_000) {
+    const val = amount / 1_000_000;
+    return `${Number.isInteger(val) ? val : val.toFixed(1)}tr`;
+  }
+  if (amount >= 1_000) {
+    return `${Math.round(amount / 1_000)}k`;
+  }
+  return `${amount}đ`;
+}
+
+export function formatPaymentMethod(method: string | null | undefined): string {
+  if (method === "bank") return "Ngân hàng";
+  if (method === "momo") return "MoMo";
+  if (method === "cash") return "Tiền mặt";
+  return "Chuyển khoản";
+}

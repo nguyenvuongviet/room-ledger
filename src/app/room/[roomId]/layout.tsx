@@ -1,13 +1,10 @@
 import { RoomBottomNav } from "@/components/room-bottom-nav";
 import { RoomDataProvider } from "@/components/room-data-provider";
+import {
+  fetchMyActiveRooms,
+  fetchRoomSnapshot,
+} from "@/lib/supabase/room-service";
 import { createClient } from "@/lib/supabase/server";
-import type {
-  ExpenseItem,
-  ExpenseSplit,
-  MyRoomSummary,
-  RoomInfo,
-  RoomMember,
-} from "@/lib/types";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense, type ReactNode } from "react";
@@ -15,20 +12,6 @@ import { Suspense, type ReactNode } from "react";
 interface RoomLayoutProps {
   children: ReactNode;
   params: Promise<{ roomId: string }>;
-}
-
-interface RawExpenseRow {
-  id: string;
-  room_id: string;
-  cycle_id: string;
-  paid_by: string;
-  title: string;
-  total_amount: number;
-  receipt_url: string | null;
-  spent_at: string;
-  deleted_at: string | null;
-  created_at: string;
-  expense_splits?: ExpenseSplit[];
 }
 
 function RoomLayoutFallback() {
@@ -61,85 +44,32 @@ async function RoomLayoutGuard({ children, params }: RoomLayoutProps) {
     redirect("/login");
   }
 
-  const [
-    { data: roomData },
-    { data: membersData },
-    { data: expensesData },
-    { data: myRoomsData },
-  ] = await Promise.all([
-    supabase
-      .from("rooms")
-      .select("id, name, invite_code")
-      .eq("id", roomId)
-      .maybeSingle(),
-    supabase
-      .from("room_members")
-      .select(
-        "id, room_id, user_id, display_name, role, is_away, away_until, bank_bin, bank_account_no, bank_account_name, left_at, created_at",
-      )
-      .eq("room_id", roomId)
-      .order("created_at", { ascending: true }),
-    supabase
-      .from("expenses")
-      .select(
-        "id, room_id, cycle_id, paid_by, title, total_amount, receipt_url, spent_at, deleted_at, created_at, expense_splits(id, expense_id, member_id, amount, status, payment_method, paid_at, confirmed_at)",
-      )
-      .eq("room_id", roomId)
-      .is("deleted_at", null)
-      .order("spent_at", { ascending: false })
-      .order("created_at", { ascending: false }),
-    supabase
-      .from("room_members")
-      .select(
-        "room_id, role, display_name, created_at, rooms!inner(id, name, invite_code)",
-      )
-      .eq("user_id", user.id)
-      .is("left_at", null)
-      .order("created_at", { ascending: false }),
+  const [snapshot, myRooms] = await Promise.all([
+    fetchRoomSnapshot(supabase, roomId),
+    fetchMyActiveRooms(supabase, user.id),
   ]);
 
-  if (!roomData) {
+  if (!snapshot.room) {
     redirect("/");
   }
 
-  const members = (membersData ?? []) as RoomMember[];
+  const members = snapshot.members ?? [];
   const currentMember = members.find((m) => m.user_id === user.id);
 
   if (!currentMember || currentMember.left_at) {
     redirect("/");
   }
 
-  const expenses: ExpenseItem[] = ((expensesData ?? []) as RawExpenseRow[]).map(
-    ({ expense_splits, ...rest }) => ({
-      ...rest,
-      splits: expense_splits ?? [],
-    }),
-  );
-
-  const myRooms: MyRoomSummary[] = (myRoomsData ?? []).map((row) => {
-    const roomsField = row.rooms as
-      | { id: string; name: string; invite_code: string }
-      | Array<{ id: string; name: string; invite_code: string }>;
-    const r = Array.isArray(roomsField) ? roomsField[0] : roomsField;
-    return {
-      id: r.id,
-      name: r.name,
-      invite_code: r.invite_code,
-      role: row.role,
-      display_name: row.display_name,
-    };
-  });
-
   return (
     <RoomDataProvider
       key={`${roomId}:${user.id}`}
       currentUserId={user.id}
       initialData={{
-        room: roomData as RoomInfo,
+        room: snapshot.room,
         myRooms,
         members,
         currentMemberId: currentMember.id,
-        expenses,
+        expenses: snapshot.expenses ?? [],
       }}
     >
       <div className="relative min-h-dvh">

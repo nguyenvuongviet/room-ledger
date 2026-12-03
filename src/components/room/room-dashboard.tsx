@@ -1,10 +1,16 @@
 "use client";
 
-import { ExpenseSheet } from "@/components/expense-sheet";
-import { PaymentSheet } from "@/components/payment-sheet";
+import { ExpenseDetailModal } from "@/components/expense/expense-detail-modal";
+import { ExpenseSheet } from "@/components/expense/expense-sheet";
+import { PaymentSheet } from "@/components/payment/payment-sheet";
 import { useRoomData } from "@/components/room-data-provider";
+import { useIsClient } from "@/hooks";
 import { RoomSwitcherSheet } from "@/components/room-switcher-sheet";
-import { formatShortDateTime, formatVND } from "@/lib/format";
+import {
+  formatPaymentMethod,
+  formatShortDateTime,
+  formatVND,
+} from "@/lib/format";
 import {
   isIosBrowserNotStandalone,
   isPushOptedOut,
@@ -12,39 +18,30 @@ import {
   setPushOptedOut,
   subscribePushNotification,
 } from "@/lib/push-client";
+import { computeRoomBalances } from "@/lib/settlement";
 import { createClient } from "@/lib/supabase/client";
+import { fetchExpenseAuditLogs } from "@/lib/supabase/room-service";
 import type {
   ExpenseAuditLog,
   ExpenseItem,
   ExpenseSplit,
-  PaymentMethod,
   RoomMember,
-} from "@/lib/types";
+} from "@/types";
 import {
   BarChart3,
   Bell,
   CheckCircle2,
   ChevronDown,
   Clock,
-  History,
   Loader2,
   Plus,
   ReceiptText,
-  RotateCcw,
-  Trash2,
   TrendingDown,
   TrendingUp,
   X,
 } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
-
-function formatPaymentMethod(method: PaymentMethod | null): string {
-  if (method === "bank") return "Ngân hàng";
-  if (method === "momo") return "MoMo";
-  if (method === "cash") return "Tiền mặt";
-  return "Chuyển khoản";
-}
+import { useMemo, useRef, useState } from "react";
 
 function getSplitTag(
   expense: ExpenseItem,
@@ -72,15 +69,6 @@ function getSplitTag(
   return names.join(", ");
 }
 
-function formatAuditAction(action: string): string {
-  const lower = action.toLowerCase();
-  if (lower.includes("create") || lower.includes("insert"))
-    return "Tạo khoản chi";
-  if (lower.includes("delete") || lower.includes("soft")) return "Đã xóa";
-  if (lower.includes("update") || lower.includes("edit")) return "Cập nhật";
-  return action;
-}
-
 export function RoomDashboard() {
   const {
     room,
@@ -93,9 +81,11 @@ export function RoomDashboard() {
     optimisticUpdateSplitStatus,
     optimisticDeleteExpense,
   } = useRoomData();
+
+  const isClient = useIsClient();
   const [sheetOpen, setSheetOpen] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
-  const [showPushPrompt, setShowPushPrompt] = useState(false);
+  const [promptDismissed, setPromptDismissed] = useState(false);
   const [enablingPush, setEnablingPush] = useState(false);
   const [selectedExpense, setSelectedExpense] = useState<ExpenseItem | null>(
     null,
@@ -110,24 +100,24 @@ export function RoomDashboard() {
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [actionSplitId, setActionSplitId] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
-  const [currentMonthLabel, setCurrentMonthLabel] = useState<string>("");
 
-  useEffect(() => {
+  const auditRequestIdRef = useRef(0);
+
+  const currentMonthLabel = useMemo(() => {
+    if (!isClient) return "";
     const now = new Date();
-    setCurrentMonthLabel(`Tháng ${now.getMonth() + 1}/${now.getFullYear()}`);
-    if (
-      isPushSupported() &&
-      !isIosBrowserNotStandalone() &&
-      !isPushOptedOut() &&
-      !pushEnabled &&
-      "Notification" in window &&
-      Notification.permission === "default"
-    ) {
-      setShowPushPrompt(true);
-    } else {
-      setShowPushPrompt(false);
-    }
-  }, [pushEnabled]);
+    return `Tháng ${now.getMonth() + 1}/${now.getFullYear()}`;
+  }, [isClient]);
+
+  const showPushPrompt =
+    isClient &&
+    !promptDismissed &&
+    isPushSupported() &&
+    !isIosBrowserNotStandalone() &&
+    !isPushOptedOut() &&
+    !pushEnabled &&
+    "Notification" in window &&
+    Notification.permission === "default";
 
   const memberMap = useMemo(() => {
     const map = new Map<string, RoomMember>();
@@ -143,49 +133,16 @@ export function RoomDashboard() {
     return expenses.find((e) => e.id === selectedExpense.id) ?? null;
   }, [expenses, selectedExpense]);
 
-  // Calculate net balance ONLY from unconfirmed splits (status !== 'confirmed')
-  const { totalRoomSpend, balancesByMember } = useMemo(() => {
-    const netMap = new Map<string, number>();
-    let total = 0;
-
-    for (const m of members) {
-      netMap.set(m.id, 0);
-    }
-
-    for (const exp of expenses) {
-      if (exp.deleted_at) continue;
-      total += exp.total_amount;
-
-      for (const split of exp.splits) {
-        if (split.status === "confirmed") continue;
-        if (split.member_id === exp.paid_by) continue;
-        netMap.set(exp.paid_by, (netMap.get(exp.paid_by) ?? 0) + split.amount);
-        netMap.set(
-          split.member_id,
-          (netMap.get(split.member_id) ?? 0) - split.amount,
-        );
-      }
-    }
-
-    return { totalRoomSpend: total, balancesByMember: netMap };
-  }, [members, expenses]);
-
-  const unsettledExpenses = useMemo(
-    () =>
-      expenses.filter(
-        (exp) =>
-          !(
-            exp.splits.length > 0 &&
-            exp.splits.every((s) => s.status === "confirmed")
-          ),
-      ),
-    [expenses],
+  const { totalRoomSpend, balancesByMember, unsettledExpenses } = useMemo(
+    () => computeRoomBalances(members, expenses),
+    [members, expenses],
   );
 
   const myBalance = balancesByMember.get(currentMember.id) ?? 0;
   const isPositive = myBalance >= 0;
 
   async function handleOpenExpense(expense: ExpenseItem) {
+    const reqId = ++auditRequestIdRef.current;
     setSelectedExpense(expense);
     setDeleteError(null);
     setAuditLogs([]);
@@ -193,21 +150,19 @@ export function RoomDashboard() {
 
     try {
       const supabase = createClient();
-      const { data } = await supabase
-        .from("expense_audit_logs")
-        .select("*")
-        .eq("expense_id", expense.id)
-        .order("created_at", { ascending: false });
-
-      if (data) {
-        setAuditLogs(data as ExpenseAuditLog[]);
+      const logs = await fetchExpenseAuditLogs(supabase, expense.id);
+      if (auditRequestIdRef.current === reqId) {
+        setAuditLogs(logs);
       }
     } finally {
-      setLoadingLogs(false);
+      if (auditRequestIdRef.current === reqId) {
+        setLoadingLogs(false);
+      }
     }
   }
 
   async function handleSoftDelete(expenseId: string) {
+    if (deletingId) return;
     setDeleteError(null);
     setDeletingId(expenseId);
 
@@ -226,6 +181,7 @@ export function RoomDashboard() {
     split: ExpenseSplit,
     action: "confirm" | "reset",
   ) {
+    if (actionSplitId) return;
     setActionSplitId(split.id);
     await optimisticUpdateSplitStatus(
       split.id,
@@ -271,7 +227,7 @@ export function RoomDashboard() {
         )}
       </header>
 
-      {/* 1-Tap Push Prompt (shown only when browser requires gesture, e.g. iOS PWA) */}
+      {/* 1-Tap Push Prompt */}
       {showPushPrompt && (
         <div className="glass-card mb-4 flex items-center justify-between gap-3 border-sky-200/80 bg-sky-50/75 px-4 py-3">
           <div className="flex min-w-0 items-center gap-2.5">
@@ -295,7 +251,7 @@ export function RoomDashboard() {
                 setEnablingPush(false);
                 if (res.ok) {
                   setPushEnabled(true);
-                  setShowPushPrompt(false);
+                  setPromptDismissed(true);
                 }
               }}
               className="rounded-xl bg-[#007AFF] px-3 py-1.5 text-xs font-semibold text-white shadow-xs active:scale-[0.97] disabled:opacity-60"
@@ -306,7 +262,7 @@ export function RoomDashboard() {
               type="button"
               onClick={() => {
                 setPushOptedOut(true);
-                setShowPushPrompt(false);
+                setPromptDismissed(true);
               }}
               aria-label="Đóng"
               className="rounded-lg p-1 text-slate-400 hover:text-slate-700"
@@ -586,16 +542,13 @@ export function RoomDashboard() {
         </button>
       </div>
 
-      {/* Room Switcher Sheet */}
       <RoomSwitcherSheet
         open={switcherOpen}
         onClose={() => setSwitcherOpen(false)}
       />
 
-      {/* 3-Second Expense Bottom Sheet */}
       <ExpenseSheet open={sheetOpen} onClose={() => setSheetOpen(false)} />
 
-      {/* Payment Bottom Sheet */}
       <PaymentSheet
         open={Boolean(payContext)}
         onClose={() => setPayContext(null)}
@@ -604,214 +557,27 @@ export function RoomDashboard() {
         toMember={payContext?.toMember}
       />
 
-      {/* Expense Detail & Audit Log Modal */}
-      {activeSelectedExpense && (
-        <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/35 backdrop-blur-md sm:items-center sm:p-4"
-          onClick={() => setSelectedExpense(null)}
-        >
-          <div
-            className="liquid-glass-sheet w-full max-w-md max-h-[85dvh] overflow-y-auto rounded-t-4xl p-5 sm:rounded-4xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="mb-3 flex items-start justify-between gap-3">
-              <div>
-                <h3 className="text-base font-bold text-slate-900">
-                  {activeSelectedExpense.title}
-                </h3>
-                <p className="mt-0.5 text-xs text-slate-500">
-                  {memberMap.get(activeSelectedExpense.paid_by)?.display_name ??
-                    "Thành viên"}{" "}
-                  đã ứng •{" "}
-                  {formatShortDateTime(
-                    activeSelectedExpense.spent_at ||
-                      activeSelectedExpense.created_at,
-                  )}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelectedExpense(null)}
-                aria-label="Đóng"
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-900/5 text-slate-500 hover:bg-slate-900/10"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="mb-4 rounded-2xl border border-white/80 bg-white/70 p-3.5 text-center">
-              <p className="text-xs font-medium text-slate-500">Tổng số tiền</p>
-              <p className="mt-0.5 text-2xl font-bold text-[#007AFF] tabular-nums">
-                {formatVND(activeSelectedExpense.total_amount)}
-              </p>
-            </div>
-
-            {/* Split Breakdown with Per-Item Payment Status */}
-            <div className="mb-4">
-              <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
-                Chi tiết & Trạng thái trả
-              </h4>
-              <div className="divide-y divide-slate-100 rounded-2xl border border-white/80 bg-white/75 px-3.5">
-                {activeSelectedExpense.splits.map((split) => {
-                  const member = memberMap.get(split.member_id);
-                  const payer = memberMap.get(activeSelectedExpense.paid_by);
-                  const isMe = split.member_id === currentMember.id;
-                  const isPayerOwner =
-                    activeSelectedExpense.paid_by === currentMember.id;
-
-                  return (
-                    <div
-                      key={split.id}
-                      className="flex items-center justify-between gap-2 py-2.5 text-sm"
-                    >
-                      <div className="min-w-0">
-                        <p className="truncate font-semibold text-slate-800">
-                          {member?.display_name ?? "Thành viên"}
-                          {isMe ? " (Bạn)" : ""}
-                          {member?.left_at ? " (Đã rời)" : ""}
-                        </p>
-                        <p className="text-[11px]">
-                          {split.status === "confirmed" && (
-                            <span className="font-medium text-emerald-600">
-                              Đã xong
-                              {split.payment_method
-                                ? ` (${formatPaymentMethod(split.payment_method)})`
-                                : ""}
-                            </span>
-                          )}
-                          {split.status === "claimed" && (
-                            <span className="font-medium text-amber-600">
-                              Chờ duyệt (
-                              {formatPaymentMethod(split.payment_method)})
-                            </span>
-                          )}
-                          {split.status === "unpaid" && (
-                            <span className="font-medium text-orange-500">
-                              Chưa trả
-                            </span>
-                          )}
-                        </p>
-                      </div>
-
-                      <div className="flex shrink-0 items-center gap-2">
-                        <span className="font-bold text-slate-900 tabular-nums">
-                          {formatVND(split.amount)}
-                        </span>
-
-                        {isMe && split.status === "unpaid" && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setPayContext({
-                                split,
-                                expenseTitle: activeSelectedExpense.title,
-                                toMember: payer,
-                              })
-                            }
-                            className="rounded-xl bg-[#007AFF] px-2.5 py-1 text-xs font-semibold text-white active:scale-[0.97]"
-                          >
-                            Trả
-                          </button>
-                        )}
-
-                        {isPayerOwner && split.status === "claimed" && (
-                          <button
-                            type="button"
-                            disabled={actionSplitId === split.id}
-                            onClick={() => handleSplitAction(split, "confirm")}
-                            className="rounded-xl bg-emerald-500 px-2.5 py-1 text-xs font-semibold text-white active:scale-[0.97]"
-                          >
-                            Duyệt
-                          </button>
-                        )}
-
-                        {isPayerOwner &&
-                          split.member_id !== activeSelectedExpense.paid_by &&
-                          split.status !== "unpaid" && (
-                            <button
-                              type="button"
-                              title="Hoàn tác về chưa trả"
-                              disabled={actionSplitId === split.id}
-                              onClick={() => handleSplitAction(split, "reset")}
-                              className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-                            >
-                              <RotateCcw className="h-3.5 w-3.5" />
-                            </button>
-                          )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Audit Log */}
-            <div className="mb-5">
-              <h4 className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500">
-                <History className="h-3.5 w-3.5" />
-                Nhật ký minh bạch
-              </h4>
-              {loadingLogs ? (
-                <div className="flex items-center gap-2 py-3 text-xs text-slate-400">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  Đang tải nhật ký...
-                </div>
-              ) : auditLogs.length === 0 ? (
-                <p className="rounded-xl bg-white/60 px-3.5 py-2.5 text-xs text-slate-400">
-                  Chưa có bản ghi nhật ký nào.
-                </p>
-              ) : (
-                <div className="space-y-2">
-                  {auditLogs.map((log) => {
-                    const actor = memberMap.get(log.actor_member_id);
-                    return (
-                      <div
-                        key={log.id}
-                        className="flex items-center justify-between rounded-xl bg-white/70 px-3 py-2 text-xs"
-                      >
-                        <span className="text-slate-700">
-                          <strong className="font-semibold">
-                            {actor?.display_name ?? "Thành viên"}
-                          </strong>{" "}
-                          • {formatAuditAction(log.action)}
-                        </span>
-                        <span className="text-slate-400">
-                          {formatShortDateTime(log.created_at)}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            {deleteError && (
-              <div className="mb-3 rounded-xl border border-orange-200 bg-orange-50 px-3.5 py-2 text-xs text-orange-700">
-                {deleteError}
-              </div>
-            )}
-
-            <button
-              type="button"
-              disabled={deletingId === activeSelectedExpense.id}
-              onClick={() => handleSoftDelete(activeSelectedExpense.id)}
-              className="flex w-full items-center justify-center gap-2 rounded-2xl border border-orange-200 bg-orange-50/90 px-4 py-3 text-sm font-semibold text-orange-600 transition-all hover:bg-orange-100 active:scale-[0.97] disabled:opacity-50"
-            >
-              {deletingId === activeSelectedExpense.id ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  Đang xóa...
-                </>
-              ) : (
-                <>
-                  <Trash2 className="h-4 w-4" />
-                  Xóa khoản chi
-                </>
-              )}
-            </button>
-          </div>
-        </div>
-      )}
+      <ExpenseDetailModal
+        expense={activeSelectedExpense}
+        memberMap={memberMap}
+        currentMemberId={currentMember.id}
+        auditLogs={auditLogs}
+        loadingLogs={loadingLogs}
+        actionSplitId={actionSplitId}
+        deletingId={deletingId}
+        deleteError={deleteError}
+        onClose={() => setSelectedExpense(null)}
+        onPaySplit={(split, payer) => {
+          if (!activeSelectedExpense) return;
+          setPayContext({
+            split,
+            expenseTitle: activeSelectedExpense.title,
+            toMember: payer,
+          });
+        }}
+        onSplitAction={handleSplitAction}
+        onDeleteExpense={handleSoftDelete}
+      />
     </div>
   );
 }

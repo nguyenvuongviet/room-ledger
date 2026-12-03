@@ -5,8 +5,9 @@ import { formatDotNumber, formatVND, parseDigits } from "@/lib/format";
 import { triggerPushNotification } from "@/lib/push-client";
 import { splitAmountEqually } from "@/lib/settlement";
 import { createClient } from "@/lib/supabase/client";
+import { createExpenseWithSplits } from "@/lib/supabase/room-service";
 import { Check, Loader2, SlidersHorizontal, Users, X } from "lucide-react";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 
 interface ExpenseSheetProps {
   open: boolean;
@@ -34,6 +35,11 @@ const SUGGESTED_TITLES = [
 type SplitMode = "equal" | "custom";
 
 export function ExpenseSheet({ open, onClose }: ExpenseSheetProps) {
+  if (!open) return null;
+  return <ExpenseSheetContent onClose={onClose} />;
+}
+
+function ExpenseSheetContent({ onClose }: { onClose: () => void }) {
   const {
     room,
     activeMembers,
@@ -46,29 +52,20 @@ export function ExpenseSheet({ open, onClose }: ExpenseSheetProps) {
   const [totalAmount, setTotalAmount] = useState(0);
   const [title, setTitle] = useState("");
   const [paidBy, setPaidBy] = useState(currentMemberId);
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [selectedIds, setSelectedIds] = useState<string[]>(() => {
+    const availableIds = activeMembers
+      .filter((m) => !m.is_away)
+      .map((m) => m.id);
+    return availableIds.length > 0
+      ? availableIds
+      : activeMembers.map((m) => m.id);
+  });
   const [splitMode, setSplitMode] = useState<SplitMode>("equal");
   const [customAmounts, setCustomAmounts] = useState<Record<string, number>>(
     {},
   );
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    setTotalAmount(0);
-    setTitle("");
-    setPaidBy(currentMemberId);
-    const availableIds = activeMembers
-      .filter((m) => !m.is_away)
-      .map((m) => m.id);
-    setSelectedIds(
-      availableIds.length > 0 ? availableIds : activeMembers.map((m) => m.id),
-    );
-    setSplitMode("equal");
-    setCustomAmounts({});
-    setError(null);
-  }, [open, currentMemberId, activeMembers]);
 
   const equalSplits = useMemo(
     () => splitAmountEqually(totalAmount, selectedIds),
@@ -126,23 +123,16 @@ export function ExpenseSheet({ open, onClose }: ExpenseSheetProps) {
       }));
 
       const supabase = createClient();
-      const { error: rpcError } = await supabase.rpc(
-        "create_expense_with_splits",
-        {
-          p_room_id: roomId,
-          p_paid_by: paidBy,
-          p_title: title.trim(),
-          p_total_amount: Math.round(totalAmount),
-          p_splits: pSplits,
-          p_receipt_url: null,
-          p_spent_at: new Date().toISOString(),
-        },
-      );
+      const { error: rpcError } = await createExpenseWithSplits(supabase, {
+        roomId,
+        paidBy,
+        title: title.trim(),
+        totalAmount: Math.round(totalAmount),
+        splits: pSplits,
+      });
 
       if (rpcError) {
-        setError(
-          rpcError.message || "Không thể lưu khoản chi. Vui lòng thử lại.",
-        );
+        setError(rpcError);
         return;
       }
 
@@ -189,8 +179,6 @@ export function ExpenseSheet({ open, onClose }: ExpenseSheetProps) {
       setSubmitting(false);
     }
   }
-
-  if (!open) return null;
 
   return (
     <div

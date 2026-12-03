@@ -1,14 +1,14 @@
 "use client";
 
-import { PaymentSheet } from "@/components/payment-sheet";
+import { PaymentSheet } from "@/components/payment/payment-sheet";
 import { useRoomData } from "@/components/room-data-provider";
-import { formatShortDateTime, formatVND } from "@/lib/format";
-import type {
-  ExpenseItem,
-  ExpenseSplit,
-  PaymentMethod,
-  RoomMember,
-} from "@/lib/types";
+import {
+  formatPaymentMethod,
+  formatShortDateTime,
+  formatVND,
+} from "@/lib/format";
+import { computeSettleOverview } from "@/lib/settlement";
+import type { ExpenseSplit, RoomMember } from "@/types";
 import {
   ArrowRight,
   BadgeCheck,
@@ -17,7 +17,7 @@ import {
   Loader2,
 } from "lucide-react";
 import { usePathname, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useMemo, useState } from "react";
 
 type SettleTab = "pay" | "receive" | "done";
 
@@ -27,18 +27,6 @@ function parseSettleTab(raw: string | null): SettleTab {
   return "pay";
 }
 
-interface SplitItemView {
-  split: ExpenseSplit;
-  expense: ExpenseItem;
-}
-
-function formatMethodLabel(method: PaymentMethod | null): string {
-  if (method === "bank") return "Ngân hàng";
-  if (method === "momo") return "MoMo";
-  if (method === "cash") return "Tiền mặt";
-  return "Chuyển khoản";
-}
-
 function SettleViewContent() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -46,20 +34,21 @@ function SettleViewContent() {
 
   const { members, currentMember, expenses, optimisticUpdateSplitStatus } =
     useRoomData();
-  const [tab, setTab] = useState<SettleTab>(() => parseSettleTab(tabParam));
+  const [manualTab, setManualTab] = useState<{
+    param: string | null;
+    tab: SettleTab;
+  } | null>(null);
 
-  useEffect(() => {
-    if (tabParam === "pay" || tabParam === "receive" || tabParam === "done") {
-      setTab(tabParam);
-    }
-  }, [tabParam]);
+  const tab: SettleTab =
+    manualTab?.param === tabParam ? manualTab.tab : parseSettleTab(tabParam);
 
   function handleSelectTab(nextTab: SettleTab) {
-    setTab(nextTab);
+    setManualTab({ param: tabParam, tab: nextTab });
     if (typeof window !== "undefined") {
       window.history.replaceState(null, "", `${pathname}?tab=${nextTab}`);
     }
   }
+
   const [payContext, setPayContext] = useState<{
     split: ExpenseSplit;
     expenseTitle: string;
@@ -76,48 +65,13 @@ function SettleViewContent() {
   }, [members]);
 
   const { toPayItems, toCollectItems, doneItems, totalToPay, totalToCollect } =
-    useMemo(() => {
-      const toPay: SplitItemView[] = [];
-      const toCollect: SplitItemView[] = [];
-      const done: SplitItemView[] = [];
-      let sumPay = 0;
-      let sumCollect = 0;
-
-      for (const expense of expenses) {
-        if (expense.deleted_at) continue;
-
-        for (const split of expense.splits) {
-          // Ignore payer's own portion
-          if (split.member_id === expense.paid_by) continue;
-
-          if (split.member_id === currentMember.id) {
-            if (split.status === "confirmed") {
-              done.push({ split, expense });
-            } else {
-              toPay.push({ split, expense });
-              sumPay += split.amount;
-            }
-          } else if (expense.paid_by === currentMember.id) {
-            if (split.status === "confirmed") {
-              done.push({ split, expense });
-            } else {
-              toCollect.push({ split, expense });
-              sumCollect += split.amount;
-            }
-          }
-        }
-      }
-
-      return {
-        toPayItems: toPay,
-        toCollectItems: toCollect,
-        doneItems: done,
-        totalToPay: sumPay,
-        totalToCollect: sumCollect,
-      };
-    }, [expenses, currentMember.id]);
+    useMemo(
+      () => computeSettleOverview(expenses, currentMember.id),
+      [expenses, currentMember.id],
+    );
 
   async function handleConfirmReceived(split: ExpenseSplit) {
+    if (confirmingId) return;
     setConfirmingId(split.id);
     await optimisticUpdateSplitStatus(
       split.id,
@@ -129,7 +83,6 @@ function SettleViewContent() {
 
   return (
     <div className="space-y-4 px-4 pt-5 pb-4">
-      {/* Header */}
       <header>
         <h1 className="text-lg font-bold tracking-tight text-slate-900">
           Chốt sổ & Thanh toán
@@ -254,8 +207,8 @@ function SettleViewContent() {
                     <div className="mt-3 flex items-center justify-between rounded-2xl bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-700">
                       <span className="flex items-center gap-1.5">
                         <Clock className="h-3.5 w-3.5" />
-                        Đã báo trả ({formatMethodLabel(split.payment_method)}) —
-                        chờ duyệt
+                        Đã báo trả ({formatPaymentMethod(split.payment_method)})
+                        — chờ duyệt
                       </span>
                       <button
                         type="button"
@@ -324,7 +277,7 @@ function SettleViewContent() {
                           <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-700">
                             <Clock className="h-3 w-3" />
                             Đã báo trả qua{" "}
-                            {formatMethodLabel(split.payment_method)}
+                            {formatPaymentMethod(split.payment_method)}
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-1 rounded-full bg-slate-900/5 px-2.5 py-0.5 text-[11px] font-medium text-slate-500">
@@ -391,7 +344,7 @@ function SettleViewContent() {
                       {isIncoming
                         ? `Nhận từ ${debtor?.display_name ?? "bạn"}${debtor?.left_at ? " (Đã rời)" : ""}`
                         : `Đã trả ${payer?.display_name ?? "bạn"}${payer?.left_at ? " (Đã rời)" : ""}`}{" "}
-                      • {formatMethodLabel(split.payment_method)}
+                      • {formatPaymentMethod(split.payment_method)}
                     </p>
                     {split.confirmed_at && (
                       <p className="mt-0.5 text-[11px] text-slate-400">
@@ -421,7 +374,6 @@ function SettleViewContent() {
         </div>
       )}
 
-      {/* Payment Bottom Sheet */}
       <PaymentSheet
         open={Boolean(payContext)}
         onClose={() => setPayContext(null)}

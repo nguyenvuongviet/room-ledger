@@ -12,66 +12,122 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 > **QUY TẮC BẮT BUỘC CHO MỌI PHIÊN LÀM VIỆC SAU:**
 > 1. Trước khi sửa code, PHẢI đọc duy nhất file `AGENTS.md` ở thư mục gốc dự án (không tạo thêm `AGENT.md`).
-> 2. Sau khi hoàn thành thay đổi và kiểm tra `npx tsc --noEmit` + `npm run build` thành công, BẮT BUỘC viết đè (overwrite) toàn bộ `AGENTS.md` để cập nhật đúng trạng thái mới nhất của dự án.
+> 2. Sau khi hoàn thành thay đổi và kiểm tra `npx tsc --noEmit` + `npm run build` thành công, BẮT BUỘC viết đè (overwrite) toàn bộ file `AGENTS.md` để phản ánh đúng trạng thái mới nhất của dự án.
 
 ---
 
-## 1. Role, Kiến trúc & Quy chuẩn kỹ thuật
+## 1. Tổng quan & Quy chuẩn kỹ thuật Next.js 16
 - **Sản phẩm:** PWA quản lý chi tiêu phòng trọ **"Sổ trọ"** (Mobile-First, khung tối đa `max-w-md mx-auto`, toàn bộ UI tiếng Việt).
-- **Stack:** Next.js 16 (App Router, Turbopack, `cacheComponents: true`), TypeScript, Tailwind CSS v4, `@supabase/ssr`, `lucide-react`, `qrcode.react`, `web-push` (v4 named exports).
-- **Next.js 16 Rules:**
-  - Dùng `src/proxy.ts` (`export async function proxy(...)`) thay cho `middleware.ts` đã deprecated; loại trừ `api/`, `sw.js`, `manifest.webmanifest`, static assets và bỏ qua request `next-router-prefetch` / `purpose: prefetch`.
-  - Các Server Component động đọc `cookies()` / Supabase phải gọi `await connection()` từ `next/server` và bọc trong `<Suspense>`; cả `src/app/page.tsx` và `src/app/room/[roomId]/layout.tsx` đều đặt `export const instant = false;` (lưu ý: `cacheComponents: true` không tương thích `export const dynamic = "force-dynamic"`, thay bằng `await connection()` + `<Suspense>`).
-  - Không dùng `export const runtime = "nodejs"` hay `export const dynamic = "force-dynamic"` trong Route Handler khi bật `cacheComponents: true`; thay vào đó gọi `await connection()` trong handler (kèm `Cache-Control: no-store` hoặc `public, max-age=300` tùy endpoint).
-  - Không gọi `new Date()` trực tiếp trong lần render khởi tạo của Client Component; phải khởi tạo trong `useEffect`.
-  - Hỗ trợ cả `NEXT_PUBLIC_SUPABASE_ANON_KEY` và `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` trong `client.ts`, `server.ts`, `proxy.ts`, `api/keep-alive/route.ts`.
+- **Stack:** Next.js 16 (`16.4.6`, App Router, Turbopack, `cacheComponents: true`), React 19 (kèm React Compiler / ESLint rules `react-hooks/set-state-in-effect` & `preserve-manual-memoization`), TypeScript, Tailwind CSS v4, `@supabase/ssr`, `lucide-react`, `qrcode.react`, `web-push` (v4 named exports).
+- **Next.js 16 + `cacheComponents: true` Rules:**
+  - Dùng `src/proxy.ts` (`export async function proxy(...)`) thay cho `middleware.ts`; matcher loại trừ `api/`, `sw.js`, `manifest.webmanifest`, static assets và bỏ qua prefetch requests.
+  - Vì `next.config.ts` bật `cacheComponents: true` (không cho phép `export const dynamic = "force-dynamic"`), mọi Server Component đọc `cookies()` / Supabase đều gọi `await connection()` từ `next/server`, bọc trong `<Suspense>`, và đặt `export const instant = false;` (`src/app/page.tsx`, `src/app/room/[roomId]/layout.tsx`).
+  - Route Handler động (`/api/keep-alive`, `/api/vietqr-image`, `/api/push/send`) đều gọi `await connection()` trong handler (không dùng `export const runtime` hay `export const dynamic`).
+  - **Không** gọi `new Date()`, đọc `window.localStorage`, hay gọi `setState` đồng bộ trong `useEffect` cho giá trị khởi tạo phụ thuộc client/SSR; dùng hook `useIsClient()` (`useSyncExternalStore`) hoặc component wrapper truyền `key` để reset state sạch khi mở modal/đổi member.
+  - Hỗ trợ cả `NEXT_PUBLIC_SUPABASE_ANON_KEY` và `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` trong `src/lib/supabase/{client,server}.ts`, `src/proxy.ts`, `src/app/api/keep-alive/route.ts`.
 
 ---
 
-## 2. Hạ tầng Vercel, Singapore (`sin1`) & Keep-Alive Supabase
-- **`vercel.json`:** Đặt `"regions": ["sin1"]` và cron `"0 2 */5 * *"` (5 ngày 1 lần lúc 02:00 UTC / 09:00 VN) gọi `GET /api/keep-alive`.
-- **`src/app/api/keep-alive/route.ts`:** Gọi `await connection()`, trả `Cache-Control: no-store`, kiểm tra `CRON_SECRET` nếu có, truy vấn nhẹ `rooms` giữ Supabase Free không bị pause sau 7 ngày.
+## 2. Kiến trúc thư mục phân lớp (`src/`, `public/`, `vercel.json`)
+
+```text
+vercel.json                             # Vercel Singapore (sin1) + cron /api/keep-alive (0 2 */5 * *)
+public/
+  ├── sw.js                             # Web Push listener + notificationclick (POST_MESSAGE PUSH_NAVIGATE)
+  ├── icon-192.png, icon-512.png
+  └── apple-touch-icon.png
+src/
+  ├── proxy.ts                          # Auth guard, 1-year session cookie tolerance, exclude /api/* & assets
+  ├── types/
+  │   ├── room.ts                       # Domain types: RoomInfo, MyRoomSummary, RoomMember, ExpenseItem, ExpenseSplit, ExpenseAuditLog, BankInfo, YearMonth, RoomInitialData
+  │   └── index.ts
+  ├── lib/
+  │   ├── banks.ts                      # VIETNAM_BANKS (MoMo BIN 971025 + 17 ngân hàng), SENDER_BANK_APPS, resolveVietQrBin, getBankByBinOrCode, isMoMoBin
+  │   ├── cookies.ts                    # LAST_ROOM_COOKIE_NAME ("sotro_last_room_id"), setLastRoomCookie, clearLastRoomCookie
+  │   ├── format.ts                     # formatVND, formatCompactVND, formatDotNumber, parseDigits, formatShortDateTime, formatPaymentMethod
+  │   ├── push-client.ts                # Service Worker registration, VAPID push subscribe/unsubscribe, tryAutoSubscribePush, triggerPushNotification
+  │   ├── settlement.ts                 # Pure functions: splitAmountEqually, computeRoomBalances, computeSettleOverview, classifyExpense, groupExpensesByMonth, computeMonthlyStats
+  │   ├── vietqr.ts                     # sanitizeTransferText, CRC16, generateVietQRString, buildVietQrImageUrl, buildVietQrProxyUrl, buildBankDeepLink, buildMomoLink, rasterizeProxyImageToPngBlob, saveQRImageFromUrl
+  │   └── supabase/
+  │       ├── client.ts                 # Browser singleton client (persistSession + autoRefreshToken + cookie 1 năm)
+  │       ├── server.ts                 # Server cookies() Supabase client
+  │       └── room-service.ts           # Tập trung query/RPC Supabase: fetchRoomSnapshot, fetchMyActiveRooms, createExpenseWithSplits, updateSplitPaymentStatus, softDeleteExpenseRecord, fetchExpenseAuditLogs, updateRoomName, updateMemberProfile, leaveRoomById, signOutAndRedirect
+  ├── hooks/
+  │   ├── index.ts
+  │   ├── use-copy-feedback.ts          # Copy state feedback kèm dọn timer khi unmount
+  │   ├── use-is-client.ts              # SSR-safe client hydration hook (useSyncExternalStore)
+  │   ├── use-push-notifications.ts     # Trạng thái quyền Web Push, iOS A2HS notice, bật/tắt & test push
+  │   └── use-room-realtime.ts          # Channel 2 lớp room-sync-${roomId}, setAuth, reconnect, visibility sync, SW PUSH_NAVIGATE
+  ├── app/
+  │   ├── globals.css                   # Safe-area backdrop (#dde8f8) & Liquid Glass classes (.glass-card, .glass-input, .glass-dock, .liquid-glass-pill, .liquid-glass-sheet)
+  │   ├── layout.tsx, manifest.ts
+  │   ├── page.tsx                      # Điều hướng sotro_last_room_id / activeRooms[0] / /onboarding
+  │   ├── login/page.tsx                # Đăng nhập / Đăng ký (hard reload window.location.replace)
+  │   ├── onboarding/page.tsx           # Tạo phòng / Nhập mã 6 ký tự
+  │   ├── join/[code]/page.tsx          # Join / tái kích hoạt qua invite_code
+  │   ├── api/
+  │   │   ├── keep-alive/route.ts       # Cron ping Supabase tránh pause (CRON_SECRET)
+  │   │   ├── push/send/route.ts        # Gửi Web Push qua web-push (validate input, dọn subscription 404/410)
+  │   │   └── vietqr-image/route.ts     # Proxy ảnh VietQR CORS-safe + ?download=1
+  │   └── room/[roomId]/
+  │       ├── layout.tsx                # Server fetch song song via room-service + <RoomDataProvider key={`${roomId}:${user.id}`}>
+  │       ├── loading.tsx
+  │       ├── page.tsx                  # -> RoomDashboard
+  │       ├── settle/page.tsx           # -> SettleView
+  │       ├── stats/page.tsx            # -> StatsView
+  │       └── settings/page.tsx         # -> RoomSettingsView
+  └── components/
+      ├── bank-picker.tsx               # Sheet tìm & chọn ngân hàng / Ví MoMo
+      ├── room-bottom-nav.tsx           # Liquid Glass dock 4 tab
+      ├── room-data-provider.tsx        # Context state + optimistic updates + useRoomRealtime
+      ├── room-switcher-sheet.tsx       # Sheet chuyển nhanh nhiều phòng
+      ├── expense/
+      │   ├── expense-sheet.tsx         # Sheet ghi chi tiêu 3 giây + 2 luồng Web Push (người nợ & ghi hộ)
+      │   └── expense-detail-modal.tsx  # Chi tiết khoản chi, split status, audit log & xóa mềm
+      ├── payment/
+      │   ├── payment-sheet.tsx         # Luồng 2 bước ưu tiên QR (Ngân hàng / MoMo / Tiền mặt)
+      │   ├── qr-info-card.tsx          # Toggle Xem/Ẩn QR + fallback QRCodeCanvas + copy từng dòng
+      │   └── bank-app-grid.tsx         # Grid 12 app ngân hàng
+      └── room/
+          ├── room-dashboard.tsx        # Sổ chợ, balance banner, feed chi tiêu & quick pay/confirm
+          ├── settle-view.tsx           # Chốt sổ 3 tab (?tab=pay | receive | done)
+          ├── stats-view.tsx            # Biểu đồ xu hướng 6 tháng, nhóm chi tiêu & đóng góp thành viên
+          └── settings/
+              ├── room-settings-view.tsx
+              ├── room-invite-card.tsx  # Đổi tên phòng, mã mời & link mời
+              ├── room-members-card.tsx
+              ├── profile-settings-form.tsx # Form hồ sơ keyed theo dữ liệu member + chế độ tạm vắng
+              ├── push-settings-card.tsx
+              └── leave-room-modal.tsx
+```
 
 ---
 
-## 3. Cấu hình Safe-Area iOS & Liquid Glass (`globals.css`, `layout.tsx`, `manifest.ts`)
-- **Tràn viền Dynamic Island không vệt mờ:** `viewportFit: "cover"`, `themeColor: "#dde8f8"`, `appleWebApp.statusBarStyle: "default"`, `.app-backdrop` fixed `inset: 0; height: 100dvh; z-index: -1`, chỉ áp dụng `pt-[env(safe-area-inset-top)]` và `pb-32` cho `<main>`.
-- **Vật liệu Liquid Glass:** `.glass-card`, `.glass-input`, `.glass-dock` (`z-40`, 4 tab `h-13.5 rounded-[22px]`), `.liquid-glass-sheet` (`z-50 bg-slate-900/35 backdrop-blur-md`). Primary `#007AFF`, Positive `#10B981`, Pending/Debt `#F97316`, MoMo `#D82D8B`, số tiền `tabular-nums font-bold tracking-tight`.
+## 3. Cơ chế cốt lõi BẤT KHẢ XÂM PHẠM
+1. **Realtime 2 lớp (`src/hooks/use-room-realtime.ts`):**
+   - Trước khi subscribe luôn gọi `await supabase.auth.getSession()` và `await supabase.realtime.setAuth(session.access_token)`; đồng thời đồng bộ lại trong `onAuthStateChange` và khi app quay lại foreground (`visibilitychange`/`focus`/`online`).
+   - Channel thống nhất `room-sync-${roomId}` (`{ config: { broadcast: { self: false } } }`): Lớp 1 `broadcast` event `room_sync` (<50ms) + Lớp 2 `postgres_changes` cho `expenses`, `expense_splits` (**không** gắn filter `room_id=eq...`), `room_members`, `rooms` (`UPDATE`).
+2. **Cô lập phiên đăng nhập & Cache:**
+   - `<RoomDataProvider key={`${roomId}:${user.id}`} currentUserId={user.id}>` + `onAuthStateChange` kiểm tra lệch `user.id` → reload.
+   - Đăng nhập / Đăng ký / Đăng xuất luôn dùng `window.location.replace(...)`; khi Đăng xuất gọi `clearLastRoomCookie()`, `removeAllChannels()`, `signOut()`.
+3. **VietQR & MoMo (`src/lib/banks.ts`, `src/lib/vietqr.ts`, `src/components/payment/`):**
+   - BIN MoMo `971025` + ánh xạ ngược từ `"MOMO"`; proxy `/api/vietqr-image` + preload rasterize SVG→PNG 2x; Android/Desktop tải PNG trực tiếp qua `<a download>`, iOS dùng Web Share API `{ files }` đồng bộ 0ms; link mở app dùng `<a rel="noopener noreferrer">` (chỉ `target="_blank"` với URL `https://`, bỏ với `momo://`), không `await` trước khi điều hướng.
+4. **Web Push Notification:**
+   - `ExpenseSheet` tách Push tới người nợ (`amount > 0 && member_id !== paidBy && member_id !== currentMemberId`) và người ứng hộ (`paidBy !== currentMemberId`).
+   - Deep-link tới `/room/[roomId]`, `/room/[roomId]/settle?tab=receive`, `/room/[roomId]/settle?tab=done`, đồng bộ với `PUSH_NAVIGATE` trong `public/sw.js`.
+5. **Hạ tầng Vercel & Safe-Area iOS:**
+   - `vercel.json` đặt `regions: ["sin1"]` + cron `GET /api/keep-alive` (`0 2 */5 * *`).
+   - `globals.css` giữ `.app-backdrop` fixed `inset: 0; height: 100dvh; z-index: -1` và `viewportFit: "cover"` trong `src/app/layout.tsx` để tràn nền dưới Dynamic Island.
 
 ---
 
-## 4. Cô lập phiên đăng nhập, Realtime 2 lớp & Đa phòng
-- **Singleton & Session lâu dài (`src/lib/supabase/client.ts`, `server.ts`, `proxy.ts`):** Lưu instance vào `browserClient` ở module scope; cấu hình cookie `maxAge` 1 năm (`31536000s`) cùng `persistSession: true`, `autoRefreshToken: true`; trong `src/proxy.ts` giữ nguyên phiên qua `getSession()` nếu `getUser()` gặp lỗi mạng thoáng qua (khác 401/403), và trong `RoomDataProvider` gọi `getSession()` khi quay lại app để làm mới JWT tự động — người dùng chỉ cần đăng nhập 1 lần trừ khi bấm Đăng xuất.
-- **Kiến trúc Realtime 2 lớp (`src/components/room-data-provider.tsx`):**
-  - **Đồng bộ JWT cho Realtime:** Trước khi tạo & `.subscribe()` channel, gọi `await supabase.auth.getSession()` và `await supabase.realtime.setAuth(session.access_token)`; trong `onAuthStateChange` cũng gọi `supabase.realtime.setAuth` mỗi khi có `session?.access_token` mới (bao gồm `TOKEN_REFRESHED`).
-  - **Channel thống nhất `room-sync-${roomId}` (`{ config: { broadcast: { self: false } } }`, lưu vào `channelRef`):**
-    1. **Lớp 1 — Broadcast Signal (<50ms, không bị RLS chặn):** lắng nghe `broadcast` event `room_sync` và cung cấp `notifyRoomUpdated(reason?)` qua `useRoomData()`. Mọi thao tác ghi (thêm chi `ExpenseSheet`, xóa chi, `claim`/`confirm`/`reset` split, đổi tên phòng/hồ sơ/rời phòng trong `RoomSettingsView`, vào phòng mới trong `onboarding`) đều gọi `notifyRoomUpdated(...)` ngay sau khi ghi DB thành công.
-    2. **Lớp 2 — Postgres Changes:** 4 listener (`expenses` lọc `room_id`, `expense_splits` không filter, `room_members` lọc `room_id`, `rooms` `UPDATE` lọc `id`).
-  - **Chống stale closure & xếp hàng refresh:** Debounce `scheduleRefresh()` 120ms gọi qua `refreshRef.current`; `refreshRoomData()` truy vấn song song `rooms`, `room_members`, `settlement_cycles` (kỳ `open`), và `expenses` + `expense_splits` (`deleted_at IS NULL`), dùng `isRefreshingRef` + `pendingRefreshRef` để không bao giờ nuốt tín hiệu refresh đến khi đang tải dở. Hỗ trợ reconnect sau 2s, `visibilitychange`/`focus`/`online`, và `PUSH_NAVIGATE` từ `public/sw.js`.
-- **Chống rò rỉ cache khi đổi tài khoản trên cùng 1 tab:**
-  - **Đăng xuất** (`room-settings-view.tsx`, `onboarding/page.tsx`): xóa cookie `sotro_last_room_id`, `await supabase.removeAllChannels()`, `await supabase.auth.signOut()`, `window.location.replace('/login')`.
-  - **Đăng nhập / Đăng ký** (`login/page.tsx`): `window.location.replace(target)`.
-  - **Key Provider theo `${roomId}:${user.id}`** (`room/[roomId]/layout.tsx`) + `onAuthStateChange` guard + `key={currentMember?.id || "no-member"}` & `useEffect` đồng bộ form Hồ sơ cá nhân (`room-settings-view.tsx`).
-- **Ghi nhớ phòng gần nhất (`sotro_last_room_id`) & Multi-Room Switcher:** `RoomDataProvider` lưu cookie `sotro_last_room_id`; `src/app/page.tsx` điều hướng vào phòng gần nhất hoặc `activeRooms[0]` hoặc `/onboarding`; `room-switcher-sheet.tsx` & `/onboarding` hỗ trợ chuyển/tạo/vào nhiều phòng.
-
----
-
-## 5. Luồng thanh toán ưu tiên QR, Mã BIN MoMo `971025` & Deep Link động
-- **`src/lib/banks.ts`:** `VIETNAM_BANKS` gồm Ví MoMo (`bin: "971025"`, `vietqrCode: "momo"`, `isWallet: true`) và 17 ngân hàng kèm URL `logo` từ VietQR CDN; `appId: "vib-2"` cho VIB, `deeplinkSupported: false` cho `stb`/`msb` (trả 404/422 trên `dl.vietqr.io`); `resolveVietQrBin` & `getBankByBinOrCode` ánh xạ ngược `"MOMO"` → `"971025"`.
-- **`src/lib/vietqr.ts`:**
-  - `sanitizeTransferText`, `buildVietQrImageUrl` (`print.svg`), `buildVietQrProxyUrl`, `generateVietQRString` (EMVCo offline cho cả ngân hàng & MoMo `971025`).
-  - `buildBankDeepLink`: đặt `app`, `ba=${cleanAccountNo}@${resolvedBin}`, `am`, `tn`, `bn`, và tham số `url` callback động (`typeof window !== "undefined" ? window.location.href : process.env.NEXT_PUBLIC_SITE_URL || ""`, không hardcode localhost/domain giả).
-  - `buildMomoLink`: trả về `momo://` trực tiếp (tránh trang trung gian `nhantien.momo.vn` / Firebase Dynamic Links `page.momoapp.vn` không còn truyền tham số P2P trên iOS PWA, và tránh lỗi 404 từ `dl.vietqr.io?app=momo`).
-  - `rasterizeProxyImageToPngBlob` + `saveQRImageFromUrl` & `saveQRCanvasAsPng`: do `img.vietqr.io` 301 sang `print.svg`, rasterize SVG sang canvas trắng 2x để luôn tạo đúng file `image/png` thật (không bao giờ trả `.svg` vốn bị iOS Photos từ chối); trên Android/Desktop tải trực tiếp file PNG qua `<a download>`, trên iOS dùng blob PNG đã preload sẵn để gọi `navigator.share({ files })` đồng bộ 0ms mở nút **"Lưu hình ảnh"** vào Thư viện Ảnh — không bao giờ tự mở `showQR` khi bấm Lưu ảnh.
-- **`src/app/api/vietqr-image/route.ts`:** `await connection()`, validate chặt `bin` 6 chữ số & `accountNo`, proxy `print.png` (fallback `print.svg`), hỗ trợ `download=1` trả `Content-Disposition: attachment`, `Cache-Control: public, max-age=300`.
-- **Luồng 2 bước ưu tiên QR (`src/components/payment-sheet.tsx`, `src/components/vietqr-card.tsx`):**
-  - Gỡ bỏ hoàn toàn chấm xanh / nhãn "Tự điền sẵn" gây kỳ vọng sai trên danh sách ngân hàng.
-  - Mặc định **ẩn ảnh mã QR** để giao diện gọn, hiển thị bảng **Thông tin chuyển khoản** kèm nút Copy từng dòng (STK/SĐT, Số tiền, Nội dung) và nút **"Xem mã QR" / "Ẩn mã QR"** khi cần xem.
-  - **Bước 1 (Primary CTA):** Nút xanh `#007AFF` **"Lưu ảnh QR (đủ số tiền & nội dung)"**; khi tải về máy thành công chuyển sang **"Đã lưu ảnh QR"** và highlight nút mở app ngay bên dưới.
-  - **Bước 2 (Lối tắt mở app):** Thẻ `<a href={...} rel="noopener noreferrer">` (chỉ đặt `target="_blank"` cho link `https://`, bỏ `target="_blank"` với custom scheme `momo://` để iOS PWA không chặn) **"Mở nhanh app [Tên ngân hàng]"** hoặc **"Mở ứng dụng MoMo"** (kèm ghi chú rõ MoMo không hỗ trợ điền sẵn thông tin chuyển tiền qua link web) → cuối sheet là **"Tôi đã chuyển khoản"** (`claim` + `notifyRoomUpdated` + `triggerPushNotification`).
-
----
-
-## 6. Web Push Notification, Auth (`/join/[code]`) & Schema Supabase
-- **Deep-Link 3 sự kiện:** Thêm chi tiêu (`ExpenseSheet` tách 2 luồng: gửi tới người nợ `amount > 0 && member_id !== paid_by && member_id !== currentMember.id`, và nếu ghi hộ `paid_by !== currentMember.id` thì gửi thông báo riêng cho `paid_by`) → `/room/[roomId]`; Báo đã trả (`claim`, gửi tới `paid_by`) → `/room/[roomId]/settle?tab=receive`; Xác nhận đã nhận (`confirm`, gửi tới `member_id` của split) → `/room/[roomId]/settle?tab=done`.
-- **Bảng & RPCs:** `rooms`, `room_members` (`left_at`), `settlement_cycles`, `expenses` (`deleted_at`), `expense_splits` (`status`, `payment_method`, `paid_at`, `confirmed_at`), `expense_audit_logs`, `push_subscriptions`; RPCs `create_room_with_owner`, `join_room_by_code`, `create_expense_with_splits`, `update_split_payment_status`, `leave_room`, `get_room_push_subscriptions`, `remove_expired_push_subscription`.
+## 4. Hướng dẫn mở rộng tính năng mới theo kiến trúc chuẩn
+- **Thêm trường dữ liệu / entity mới (VD: danh mục, ảnh hóa đơn, chi định kỳ):**
+  1. Cập nhật interface/type trong `src/types/room.ts` (re-export tự động qua `src/types/index.ts`).
+  2. Thêm/cập nhật query hoặc RPC trong `src/lib/supabase/room-service.ts` (giữ Server Component `layout.tsx` và `RoomDataProvider` gọi chung 1 nguồn service).
+- **Thêm nghiệp vụ tính toán (VD: bộ lọc kỳ, thống kê, quy tắc chia):**
+  - Viết pure function trong `src/lib/settlement.ts` hoặc `src/lib/format.ts` (không phụ thuộc React/DOM), sau đó gọi qua `useMemo` trong component.
+- **Thêm UI / modal / tab mới:**
+  - Đặt subcomponent theo domain (`src/components/expense/`, `src/components/payment/`, `src/components/room/`, `src/components/room/settings/`).
+  - Nếu cần timer, clipboard, subscription, hoặc đọc giá trị client-only (`Date`, `localStorage`), dùng/tạo hook trong `src/hooks/` và dọn tài nguyên ở cleanup `useEffect`; tránh `setState` đồng bộ trong `useEffect` để giữ `npm run lint` sạch 0 error.
+- **Sau khi hoàn tất thay đổi:** Chạy `npx next typegen && npx tsc --noEmit && npm run lint && npm run build`, đảm bảo mọi kiểm tra pass với exit code 0 rồi cập nhật lại `AGENTS.md`.
