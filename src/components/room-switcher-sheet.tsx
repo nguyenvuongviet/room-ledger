@@ -1,7 +1,7 @@
 "use client";
 
 import { useRoomData } from "@/components/room-data-provider";
-import { Check, Home, KeyRound, Plus, X } from "lucide-react";
+import { Check, Home, Plus, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 
 interface RoomSwitcherSheetProps {
@@ -22,9 +22,9 @@ export function RoomSwitcherSheet({ open, onClose }: RoomSwitcherSheetProps) {
     }
   }
 
-  function handleNavigateOnboarding(tab: "create" | "join") {
+  function handleNavigateOnboarding() {
     onClose();
-    router.push(`/onboarding?tab=${tab}`);
+    router.push("/onboarding");
   }
 
   return (
@@ -64,7 +64,9 @@ export function RoomSwitcherSheet({ open, onClose }: RoomSwitcherSheetProps) {
           {myRooms.map((item) => {
             const isCurrent = item.id === room.id;
             const roleLabel =
-              item.role === "owner" ? "Chủ phòng" : "Thành viên";
+              item.role === "admin" || item.role === "owner"
+                ? "Trưởng phòng"
+                : "Thành viên";
 
             return (
               <button
@@ -73,7 +75,7 @@ export function RoomSwitcherSheet({ open, onClose }: RoomSwitcherSheetProps) {
                 onClick={() => handleSelectRoom(item.id)}
                 className={`flex w-full items-center justify-between gap-3 rounded-2xl border p-3.5 text-left transition-all duration-200 active:scale-[0.98] ${
                   isCurrent
-                    ? "border-[#007AFF]/40 bg-sky-500/10"
+                    ? "border-blue-500/35 bg-blue-50/90 shadow-xs"
                     : "border-slate-200/70 bg-slate-100/75 hover:bg-white"
                 }`}
               >
@@ -81,7 +83,7 @@ export function RoomSwitcherSheet({ open, onClose }: RoomSwitcherSheetProps) {
                   <div
                     className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl ${
                       isCurrent
-                        ? "bg-[#007AFF] text-white shadow-sm shadow-blue-500/25"
+                        ? "bg-linear-to-r from-blue-600 to-indigo-600 text-white shadow-sm shadow-blue-600/25"
                         : "bg-white text-slate-600"
                     }`}
                   >
@@ -102,7 +104,7 @@ export function RoomSwitcherSheet({ open, onClose }: RoomSwitcherSheetProps) {
                 </div>
 
                 {isCurrent && (
-                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#007AFF]/15 text-[#007AFF]">
+                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-blue-600/15 text-blue-600">
                     <Check className="h-4 w-4 stroke-[2.5]" />
                   </span>
                 )}
@@ -111,24 +113,15 @@ export function RoomSwitcherSheet({ open, onClose }: RoomSwitcherSheetProps) {
           })}
         </div>
 
-        {/* Bottom Actions */}
-        <div className="mt-5 grid grid-cols-2 gap-2.5 border-t border-slate-200/70 pt-4">
+        {/* Bottom Action */}
+        <div className="mt-5 border-t border-slate-200/70 pt-4">
           <button
             type="button"
-            onClick={() => handleNavigateOnboarding("create")}
-            className="flex items-center justify-center gap-1.5 rounded-2xl bg-[#007AFF] px-3 py-3 text-xs font-semibold text-white shadow-md shadow-blue-500/25 transition-all duration-200 hover:brightness-105 active:scale-[0.97]"
+            onClick={handleNavigateOnboarding}
+            className="flex w-full items-center justify-center gap-1.5 rounded-2xl bg-linear-to-r from-blue-600 to-indigo-600 px-4 py-3 text-xs font-semibold text-white shadow-md shadow-blue-600/25 ring-1 ring-inset ring-white/20 transition-all duration-200 hover:from-blue-700 hover:to-indigo-700 active:scale-[0.98]"
           >
             <Plus className="h-4 w-4" />
-            <span>Tạo phòng mới</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleNavigateOnboarding("join")}
-            className="flex items-center justify-center gap-1.5 rounded-2xl border border-slate-200/80 bg-slate-100/80 px-3 py-3 text-xs font-semibold text-slate-700 transition-all duration-200 hover:bg-white active:scale-[0.97]"
-          >
-            <KeyRound className="h-4 w-4 text-[#007AFF]" />
-            <span>Vào phòng bằng mã</span>
+            <span>Tạo hoặc tham gia phòng mới</span>
           </button>
         </div>
       </div>

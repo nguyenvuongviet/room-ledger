@@ -83,7 +83,7 @@ export function CycleSwitcherSheet({ open, onClose }: CycleSwitcherSheetProps) {
                 onClick={() => void handlePick(cycle.id)}
                 className={`flex w-full items-center justify-between gap-3 rounded-2xl border p-3.5 text-left transition-all active:scale-[0.98] ${
                   isSelected
-                    ? "border-slate-900/15 bg-slate-900 text-white shadow-md shadow-slate-900/10"
+                    ? "border-blue-500/30 bg-linear-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-600/20"
                     : "border-slate-200/80 bg-white/80 text-slate-800 hover:bg-white"
                 }`}
               >
@@ -91,7 +91,7 @@ export function CycleSwitcherSheet({ open, onClose }: CycleSwitcherSheetProps) {
                   <span
                     className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
                       isSelected
-                        ? "bg-white/15 text-emerald-400"
+                        ? "bg-white/20 text-white"
                         : "bg-slate-100 text-slate-600"
                     }`}
                   >
@@ -108,7 +108,7 @@ export function CycleSwitcherSheet({ open, onClose }: CycleSwitcherSheetProps) {
                         <span
                           className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
                             isSelected
-                              ? "bg-emerald-400/20 text-emerald-300 ring-1 ring-emerald-400/30"
+                              ? "bg-white/20 text-white ring-1 ring-white/30"
                               : "bg-emerald-500/10 text-emerald-700 ring-1 ring-emerald-500/20"
                           }`}
                         >
@@ -117,8 +117,18 @@ export function CycleSwitcherSheet({ open, onClose }: CycleSwitcherSheetProps) {
                       )}
 
                       {!isOpenCurrent && pendingCount > 0 && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-600 ring-1 ring-amber-500/25">
-                          <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ${
+                            isSelected
+                              ? "bg-amber-300/25 text-amber-100 ring-amber-200/40"
+                              : "bg-amber-500/15 text-amber-600 ring-amber-500/25"
+                          }`}
+                        >
+                          <span
+                            className={`h-1.5 w-1.5 rounded-full ${
+                              isSelected ? "bg-amber-300" : "bg-amber-500"
+                            }`}
+                          />
                           <span>{pendingCount} chưa chốt</span>
                         </span>
                       )}
@@ -126,7 +136,7 @@ export function CycleSwitcherSheet({ open, onClose }: CycleSwitcherSheetProps) {
 
                     <p
                       className={`mt-0.5 text-[11px] ${
-                        isSelected ? "text-slate-300" : "text-slate-400"
+                        isSelected ? "text-blue-100" : "text-slate-400"
                       }`}
                     >
                       {isOpenCurrent
@@ -142,7 +152,7 @@ export function CycleSwitcherSheet({ open, onClose }: CycleSwitcherSheetProps) {
 
                 {isSelected && (
                   <Check
-                    className="h-4 w-4 shrink-0 text-emerald-400"
+                    className="h-4 w-4 shrink-0 text-white"
                     strokeWidth={2.5}
                   />
                 )}

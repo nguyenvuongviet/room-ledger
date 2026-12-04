@@ -1,9 +1,12 @@
 "use client";
 
+import { ExpenseDetailModal } from "@/components/expense/expense-detail-modal";
 import { PaymentSheet } from "@/components/payment/payment-sheet";
 import { useRoomData } from "@/components/room-data-provider";
-import { CycleSwitcherSheet } from "@/components/room/cycle-switcher-sheet";
+import { useExpenseDetail, useIsClient } from "@/hooks";
+import { EXPENSE_GROUPS, classifyExpenseGroup } from "@/lib/categories";
 import {
+  formatCompactVND,
   formatPaymentMethod,
   formatShortDateTime,
   formatVND,
@@ -16,17 +19,27 @@ import {
 } from "@/lib/settlement";
 import {
   formatMonthLabelPadded,
+  formatVietnamDayHeader,
+  formatVietnamTimeHHmm,
+  getVietnamDateKey,
+  getVietnamDateParts,
   parseCycleYearMonth,
 } from "@/lib/vietnam-time";
-import type { ExpenseSplit, PaySplitItem, RoomMember } from "@/types";
+import type {
+  ExpenseGroupId,
+  ExpenseItem,
+  ExpenseSplit,
+  PaySplitItem,
+  RoomMember,
+} from "@/types";
 import {
   AlertCircle,
   ArrowRight,
   BadgeCheck,
-  Calendar,
   Check,
   CheckCircle2,
   ChevronDown,
+  ChevronRight,
   Layers,
   Loader2,
   RotateCcw,
@@ -37,9 +50,76 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { Suspense, useMemo, useState } from "react";
 
 type SettleTab = "pay" | "receive" | "done";
+type DoneDirectionFilter = "all" | "in" | "out";
 
 const GROUP_PREVIEW_LIMIT = 5;
+const GROUP_EXPAND_STEP = 15;
 const DONE_PAGE_SIZE = 15;
+
+const DONE_GROUP_LABELS: Record<ExpenseGroupId, string> = {
+  food: "Đi chợ",
+  supplies: "Siêu thị",
+  utilities: "Điện nước",
+  other: "Khác",
+};
+
+const DONE_GROUP_CHIPS = EXPENSE_GROUPS.map((group) => ({
+  id: group.id,
+  label: DONE_GROUP_LABELS[group.id],
+}));
+
+function getDoneItemTimestampIso(
+  split: ExpenseSplit,
+  expense: ExpenseItem,
+): string {
+  return (
+    split.confirmed_at ||
+    split.paid_at ||
+    expense.spent_at ||
+    expense.created_at
+  );
+}
+
+function GroupOverflowFooter({
+  totalCount,
+  visibleCount,
+  onShowMore,
+  onCollapse,
+}: {
+  totalCount: number;
+  visibleCount: number;
+  onShowMore: () => void;
+  onCollapse: () => void;
+}) {
+  if (totalCount <= GROUP_PREVIEW_LIMIT) return null;
+  const remaining = Math.max(totalCount - visibleCount, 0);
+  const isExpanded = visibleCount > GROUP_PREVIEW_LIMIT;
+
+  return (
+    <div className="mt-1 flex items-center justify-center gap-4 pt-2">
+      {remaining > 0 && (
+        <button
+          type="button"
+          onClick={onShowMore}
+          className="inline-flex items-center gap-1 text-xs font-semibold text-sky-600 transition-colors hover:text-sky-700"
+        >
+          <span>Xem thêm {remaining} khoản nữa</span>
+          <ChevronDown className="h-3.5 w-3.5" />
+        </button>
+      )}
+      {isExpanded && (
+        <button
+          type="button"
+          onClick={onCollapse}
+          className="inline-flex items-center gap-1 text-xs font-semibold text-slate-500 transition-colors hover:text-slate-800"
+        >
+          <span>Thu gọn</span>
+          <ChevronDown className="h-3.5 w-3.5 rotate-180" />
+        </button>
+      )}
+    </div>
+  );
+}
 
 interface DirectConfirmPrompt {
   debtorId: string;
@@ -50,12 +130,13 @@ interface DirectConfirmPrompt {
 }
 
 function parseSettleTab(raw: string | null): SettleTab {
-  if (raw === "receive") return "receive";
+  if (raw === "receive" || raw === "collect") return "receive";
   if (raw === "done") return "done";
   return "pay";
 }
 
 function SettleViewContent() {
+  const isClient = useIsClient();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const tabParam = searchParams.get("tab");
@@ -67,31 +148,56 @@ function SettleViewContent() {
     selectedCycleId,
     selectedCycleLabel,
     isViewingPastCycle,
-    cyclePendingSummaries,
     pastCyclesWithMyPending,
-    loadingCycle,
     selectCycle,
     expenses,
     optimisticUpdateSplitStatus,
     optimisticBatchUpdateSplitStatus,
+    optimisticDeleteExpense,
   } = useRoomData();
 
   const [manualTab, setManualTab] = useState<{
     param: string | null;
     tab: SettleTab;
   } | null>(null);
-  const [cycleSwitcherOpen, setCycleSwitcherOpen] = useState(false);
-  const [expandedPayGroups, setExpandedPayGroups] = useState<
-    Record<string, boolean>
-  >({});
-  const [expandedReceiveGroups, setExpandedReceiveGroups] = useState<
-    Record<string, boolean>
+  const [groupVisibleCounts, setGroupVisibleCounts] = useState<
+    Record<string, number>
   >({});
   const [doneSearch, setDoneSearch] = useState("");
+  const [doneDirectionFilter, setDoneDirectionFilter] =
+    useState<DoneDirectionFilter>("all");
+  const [doneGroupFilter, setDoneGroupFilter] = useState<
+    "all" | ExpenseGroupId
+  >("all");
+  const [doneCollapsedDays, setDoneCollapsedDays] = useState<
+    Record<string, boolean>
+  >({});
   const [donePagination, setDonePagination] = useState<{
     resetKey: string;
     count: number;
   }>({ resetKey: "", count: DONE_PAGE_SIZE });
+
+  const todayVnParts = useMemo(
+    () => (isClient ? getVietnamDateParts() : null),
+    [isClient],
+  );
+
+  const {
+    activeSelectedExpense,
+    auditLogs,
+    loadingLogs,
+    deletingId,
+    deleteError,
+    busySplitAction: detailBusySplitAction,
+    openExpenseDetail,
+    closeExpenseDetail,
+    handleSoftDelete,
+    handleSplitAction: handleDetailSplitAction,
+  } = useExpenseDetail({
+    expenses,
+    optimisticUpdateSplitStatus,
+    optimisticDeleteExpense,
+  });
 
   const tab: SettleTab =
     manualTab?.param === tabParam ? manualTab.tab : parseSettleTab(tabParam);
@@ -156,24 +262,23 @@ function SettleViewContent() {
       )
     : selectedCycleLabel;
 
-  const hasPastPendingDot = useMemo(
-    () =>
-      Object.entries(cyclePendingSummaries).some(
-        ([cycleId, summary]) =>
-          (!openCycle || cycleId !== openCycle.id) &&
-          summary.roomPendingCount > 0,
-      ),
-    [cyclePendingSummaries, openCycle],
-  );
-
   const normalizedDoneSearch = useMemo(
     () => normalizeVietnameseText(doneSearch),
     [doneSearch],
   );
 
   const filteredDoneItems = useMemo(() => {
-    if (!normalizedDoneSearch) return doneItems;
-    return doneItems.filter(({ split, expense }) => {
+    const filtered = doneItems.filter(({ split, expense }) => {
+      const isIncoming = expense.paid_by === currentMember.id;
+      if (doneDirectionFilter === "in" && !isIncoming) return false;
+      if (doneDirectionFilter === "out" && isIncoming) return false;
+      if (
+        doneGroupFilter !== "all" &&
+        classifyExpenseGroup(expense) !== doneGroupFilter
+      ) {
+        return false;
+      }
+      if (!normalizedDoneSearch) return true;
       const payerName = memberMap.get(expense.paid_by)?.display_name ?? "";
       const debtorName = memberMap.get(split.member_id)?.display_name ?? "";
       return (
@@ -182,9 +287,22 @@ function SettleViewContent() {
         normalizeVietnameseText(debtorName).includes(normalizedDoneSearch)
       );
     });
-  }, [doneItems, normalizedDoneSearch, memberMap]);
 
-  const doneResetKey = `${selectedCycleId}|${normalizedDoneSearch}`;
+    return filtered.sort((a, b) => {
+      const msA = Date.parse(getDoneItemTimestampIso(a.split, a.expense));
+      const msB = Date.parse(getDoneItemTimestampIso(b.split, b.expense));
+      return (Number.isNaN(msB) ? 0 : msB) - (Number.isNaN(msA) ? 0 : msA);
+    });
+  }, [
+    doneItems,
+    currentMember.id,
+    doneDirectionFilter,
+    doneGroupFilter,
+    normalizedDoneSearch,
+    memberMap,
+  ]);
+
+  const doneResetKey = `${selectedCycleId}|${doneDirectionFilter}|${doneGroupFilter}|${normalizedDoneSearch}`;
   const doneVisibleCount =
     donePagination.resetKey === doneResetKey
       ? donePagination.count
@@ -194,6 +312,42 @@ function SettleViewContent() {
     [filteredDoneItems, doneVisibleCount],
   );
   const remainingDoneCount = filteredDoneItems.length - visibleDoneItems.length;
+
+  const doneDailyGroups = useMemo(() => {
+    const groups: Array<{
+      dateKey: string;
+      dayLabel: string;
+      inTotal: number;
+      outTotal: number;
+      items: typeof visibleDoneItems;
+    }> = [];
+    const groupMap = new Map<string, (typeof groups)[number]>();
+
+    for (const item of visibleDoneItems) {
+      const timestampIso = getDoneItemTimestampIso(item.split, item.expense);
+      const dateKey = getVietnamDateKey(timestampIso);
+      let group = groupMap.get(dateKey);
+      if (!group) {
+        group = {
+          dateKey,
+          dayLabel: formatVietnamDayHeader(dateKey, todayVnParts),
+          inTotal: 0,
+          outTotal: 0,
+          items: [],
+        };
+        groupMap.set(dateKey, group);
+        groups.push(group);
+      }
+      group.items.push(item);
+      if (item.expense.paid_by === currentMember.id) {
+        group.inTotal += item.split.amount;
+      } else {
+        group.outTotal += item.split.amount;
+      }
+    }
+
+    return groups;
+  }, [visibleDoneItems, todayVnParts, currentMember.id]);
 
   const isAnyActionBusy = busyRowAction !== null || busyGroupKey !== null;
 
@@ -251,43 +405,7 @@ function SettleViewContent() {
   }
 
   return (
-    <div className="space-y-4 px-4 pt-5 pb-4">
-      <header className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <h1 className="text-lg font-bold tracking-tight text-slate-900">
-            Chốt sổ & Thanh toán
-          </h1>
-          <p className="text-xs text-slate-500">
-            Thanh toán lẻ hoặc trả gộp nhiều khoản qua Ngân hàng, MoMo, ZaloPay
-            hoặc Tiền mặt
-          </p>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => setCycleSwitcherOpen(true)}
-          className={`liquid-glass-pill inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition-all duration-200 hover:bg-white active:scale-[0.97] ${
-            isViewingPastCycle
-              ? "bg-amber-50/90 text-amber-800 ring-1 ring-amber-200/80"
-              : "text-sky-600"
-          }`}
-        >
-          {loadingCycle ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          ) : (
-            <Calendar className="h-3.5 w-3.5" />
-          )}
-          <span className="tabular-nums">{selectedCycleLabel}</span>
-          {hasPastPendingDot && (
-            <span
-              className="h-1.5 w-1.5 rounded-full bg-amber-500"
-              title="Có kỳ cũ chưa chốt hết"
-            />
-          )}
-          <ChevronDown className="h-3.5 w-3.5 opacity-70" />
-        </button>
-      </header>
-
+    <div className="space-y-3.5 px-4 pt-2 pb-4">
       {isViewingPastCycle && openCycle && (
         <div className="flex items-center justify-between gap-2 rounded-2xl border border-amber-200/80 bg-amber-50/80 px-3.5 py-2 text-xs text-amber-900">
           <span className="min-w-0 truncate font-medium">
@@ -296,7 +414,7 @@ function SettleViewContent() {
           <button
             type="button"
             onClick={() => void selectCycle(openCycle.id)}
-            className="shrink-0 rounded-xl bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white transition-all hover:bg-slate-800 active:scale-[0.97]"
+            className="shrink-0 rounded-xl bg-linear-to-r from-blue-600 to-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm shadow-blue-600/20 ring-1 ring-inset ring-white/20 transition-all hover:from-blue-700 hover:to-indigo-700 active:scale-[0.97]"
           >
             Về {openCycleLabel}
           </button>
@@ -330,7 +448,7 @@ function SettleViewContent() {
                   await selectCycle(alert.cycle.id);
                   handleSelectTab(targetTab);
                 }}
-                className="shrink-0 rounded-xl bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white transition-all hover:bg-slate-800 active:scale-[0.97]"
+                className="shrink-0 rounded-xl bg-linear-to-r from-blue-600 to-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm shadow-blue-600/20 ring-1 ring-inset ring-white/20 transition-all hover:from-blue-700 hover:to-indigo-700 active:scale-[0.97]"
               >
                 Xem ngay
               </button>
@@ -433,7 +551,18 @@ function SettleViewContent() {
                 if (!isMulti) {
                   const singleItem = group.items[0];
                   return (
-                    <div key={group.receiverId} className="glass-card p-4">
+                    <div
+                      key={group.receiverId}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => openExpenseDetail(singleItem.expense)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          openExpenseDetail(singleItem.expense);
+                        }
+                      }}
+                      className="glass-card cursor-pointer p-4 transition-colors hover:bg-white/85"
+                    >
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0">
                           <p className="truncate text-sm font-bold text-slate-900">
@@ -462,12 +591,13 @@ function SettleViewContent() {
 
                       <button
                         type="button"
-                        onClick={() =>
+                        onClick={(e) => {
+                          e.stopPropagation();
                           setPayContext({
                             splits: [singleItem],
                             toMember: group.receiver,
-                          })
-                        }
+                          });
+                        }}
                         className="mt-3 flex w-full items-center justify-center rounded-2xl bg-linear-to-r from-blue-600 via-indigo-600 to-violet-600 px-4 py-2.5 text-xs font-semibold text-white shadow-lg shadow-indigo-500/25 ring-1 ring-inset ring-white/25 transition-all hover:brightness-105 active:scale-[0.98]"
                       >
                         Trả ngay {formatVND(singleItem.split.amount)}
@@ -532,16 +662,14 @@ function SettleViewContent() {
 
                     <div className="mt-3 divide-y divide-slate-200/60 border-t border-slate-200/60 pt-2">
                       {(() => {
-                        const payGroupKey = `${selectedCycleId}:${group.receiverId}`;
-                        const isExpanded = Boolean(
-                          expandedPayGroups[payGroupKey],
+                        const payGroupKey = `${selectedCycleId}:pay:${group.receiverId}`;
+                        const visibleLimit =
+                          groupVisibleCounts[payGroupKey] ??
+                          GROUP_PREVIEW_LIMIT;
+                        const visiblePayItems = group.items.slice(
+                          0,
+                          visibleLimit,
                         );
-                        const hasOverflow =
-                          group.items.length > GROUP_PREVIEW_LIMIT;
-                        const visiblePayItems =
-                          hasOverflow && !isExpanded
-                            ? group.items.slice(0, GROUP_PREVIEW_LIMIT)
-                            : group.items;
 
                         return (
                           <>
@@ -550,27 +678,41 @@ function SettleViewContent() {
                               return (
                                 <div
                                   key={item.split.id}
-                                  className="flex items-center justify-between gap-2 py-2.5 first:pt-1 last:pb-0"
-                                >
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      toggleSplitSelection(item.split.id)
+                                  role="button"
+                                  tabIndex={0}
+                                  onClick={() =>
+                                    openExpenseDetail(item.expense)
+                                  }
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Enter" || e.key === " ") {
+                                      openExpenseDetail(item.expense);
                                     }
-                                    className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
-                                  >
-                                    <span
-                                      className={`flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-md border transition-colors ${
-                                        checked
-                                          ? "border-sky-600 bg-sky-600 text-white"
-                                          : "border-slate-300 bg-white/80"
-                                      }`}
+                                  }}
+                                  className="-mx-1.5 flex cursor-pointer items-center justify-between gap-2 rounded-xl px-1.5 py-2.5 transition-colors first:pt-1.5 last:pb-0 hover:bg-slate-900/[0.02]"
+                                >
+                                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                                    <button
+                                      type="button"
+                                      aria-label={`Chọn ${item.expense.title}`}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        toggleSplitSelection(item.split.id);
+                                      }}
+                                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md"
                                     >
-                                      {checked && (
-                                        <Check className="h-3 w-3 stroke-3" />
-                                      )}
-                                    </span>
-                                    <div className="min-w-0">
+                                      <span
+                                        className={`flex h-4.5 w-4.5 items-center justify-center rounded-md border transition-colors ${
+                                          checked
+                                            ? "border-sky-600 bg-sky-600 text-white"
+                                            : "border-slate-300 bg-white/80"
+                                        }`}
+                                      >
+                                        {checked && (
+                                          <Check className="h-3 w-3 stroke-3" />
+                                        )}
+                                      </span>
+                                    </button>
+                                    <div className="min-w-0 flex-1">
                                       <p className="truncate text-xs font-semibold text-slate-900">
                                         {item.expense.title}
                                       </p>
@@ -581,7 +723,7 @@ function SettleViewContent() {
                                         )}
                                       </p>
                                     </div>
-                                  </button>
+                                  </div>
 
                                   <div className="flex shrink-0 items-center gap-2">
                                     <span className="text-xs font-bold text-slate-900 tabular-nums">
@@ -589,12 +731,13 @@ function SettleViewContent() {
                                     </span>
                                     <button
                                       type="button"
-                                      onClick={() =>
+                                      onClick={(e) => {
+                                        e.stopPropagation();
                                         setPayContext({
                                           splits: [item],
                                           toMember: group.receiver,
-                                        })
-                                      }
+                                        });
+                                      }}
                                       className="rounded-lg bg-slate-100/90 px-2 py-1 text-[11px] font-semibold text-slate-700 ring-1 ring-slate-200/80 hover:bg-slate-200/70 active:scale-[0.96]"
                                     >
                                       Trả lẻ
@@ -604,22 +747,24 @@ function SettleViewContent() {
                               );
                             })}
 
-                            {hasOverflow && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setExpandedPayGroups((prev) => ({
-                                    ...prev,
-                                    [payGroupKey]: !isExpanded,
-                                  }))
-                                }
-                                className="mt-1 flex w-full items-center justify-center py-2 text-xs font-semibold text-sky-600 hover:text-sky-700"
-                              >
-                                {isExpanded
-                                  ? "Thu gọn"
-                                  : `Xem thêm ${group.items.length - GROUP_PREVIEW_LIMIT} khoản nữa`}
-                              </button>
-                            )}
+                            <GroupOverflowFooter
+                              totalCount={group.items.length}
+                              visibleCount={visibleLimit}
+                              onShowMore={() =>
+                                setGroupVisibleCounts((prev) => ({
+                                  ...prev,
+                                  [payGroupKey]:
+                                    (prev[payGroupKey] ?? GROUP_PREVIEW_LIMIT) +
+                                    GROUP_EXPAND_STEP,
+                                }))
+                              }
+                              onCollapse={() =>
+                                setGroupVisibleCounts((prev) => ({
+                                  ...prev,
+                                  [payGroupKey]: GROUP_PREVIEW_LIMIT,
+                                }))
+                              }
+                            />
                           </>
                         );
                       })()}
@@ -636,7 +781,18 @@ function SettleViewContent() {
                   {claimedToPayItems.map((item) => {
                     const payer = memberMap.get(item.expense.paid_by);
                     return (
-                      <div key={item.split.id} className="glass-card p-4">
+                      <div
+                        key={item.split.id}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => openExpenseDetail(item.expense)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            openExpenseDetail(item.expense);
+                          }
+                        }}
+                        className="glass-card cursor-pointer p-4 transition-colors hover:bg-white/85"
+                      >
                         <div className="flex items-start justify-between gap-3">
                           <div className="min-w-0">
                             <p className="truncate text-sm font-bold text-slate-900">
@@ -667,12 +823,13 @@ function SettleViewContent() {
                           </span>
                           <button
                             type="button"
-                            onClick={() =>
+                            onClick={(e) => {
+                              e.stopPropagation();
                               setPayContext({
                                 splits: [item],
                                 toMember: payer,
-                              })
-                            }
+                              });
+                            }}
                             className="font-semibold text-sky-600"
                           >
                             Trả lại
@@ -749,12 +906,12 @@ function SettleViewContent() {
                             null,
                           )
                         }
-                        className="flex w-full items-center justify-center gap-1.5 rounded-2xl bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white shadow-md shadow-slate-900/15 ring-1 ring-inset ring-white/15 transition-all hover:bg-slate-800 active:scale-[0.98] disabled:opacity-60"
+                        className="flex w-full items-center justify-center gap-1.5 rounded-2xl bg-linear-to-r from-teal-600 to-emerald-600 px-4 py-2.5 text-xs font-semibold text-white shadow-md shadow-teal-600/25 ring-1 ring-inset ring-white/20 transition-all hover:from-teal-700 hover:to-emerald-700 active:scale-[0.98] disabled:opacity-60"
                       >
                         {isClaimedBusy ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400" />
+                          <Loader2 className="h-3.5 w-3.5 animate-spin text-white" />
                         ) : (
-                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                          <CheckCircle2 className="h-3.5 w-3.5 text-white" />
                         )}
                         <span>
                           Xác nhận đã nhận ({group.claimedSplits.length} khoản •{" "}
@@ -794,16 +951,12 @@ function SettleViewContent() {
                   {/* Individual Expense Rows with Compact Icon Buttons */}
                   <div className="mt-3 divide-y divide-slate-200/60 border-t border-slate-200/60 pt-1">
                     {(() => {
-                      const receiveGroupKey = `${selectedCycleId}:${group.debtorId}`;
-                      const isExpanded = Boolean(
-                        expandedReceiveGroups[receiveGroupKey],
-                      );
-                      const hasOverflow =
-                        group.allPendingSplits.length > GROUP_PREVIEW_LIMIT;
+                      const receiveGroupKey = `${selectedCycleId}:receive:${group.debtorId}`;
+                      const visibleLimit =
+                        groupVisibleCounts[receiveGroupKey] ??
+                        GROUP_PREVIEW_LIMIT;
                       const visiblePendingSplits =
-                        hasOverflow && !isExpanded
-                          ? group.allPendingSplits.slice(0, GROUP_PREVIEW_LIMIT)
-                          : group.allPendingSplits;
+                        group.allPendingSplits.slice(0, visibleLimit);
 
                       return (
                         <>
@@ -819,7 +972,15 @@ function SettleViewContent() {
                             return (
                               <div
                                 key={split.id}
-                                className="flex items-center justify-between gap-3 py-3 last:pb-0"
+                                role="button"
+                                tabIndex={0}
+                                onClick={() => openExpenseDetail(expense)}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter" || e.key === " ") {
+                                    openExpenseDetail(expense);
+                                  }
+                                }}
+                                className="-mx-1.5 flex cursor-pointer items-center justify-between gap-3 rounded-xl px-1.5 py-3 transition-colors last:pb-0 hover:bg-slate-900/[0.02]"
                               >
                                 <div className="min-w-0 flex-1">
                                   <p className="truncate text-sm font-semibold text-slate-900">
@@ -853,7 +1014,8 @@ function SettleViewContent() {
                                       aria-label="Xác nhận đã nhận"
                                       title="Đã nhận"
                                       disabled={isAnyActionBusy}
-                                      onClick={() => {
+                                      onClick={(e) => {
+                                        e.stopPropagation();
                                         if (isClaimed) {
                                           void handleConfirmSingle(split);
                                         } else {
@@ -884,9 +1046,10 @@ function SettleViewContent() {
                                         aria-label="Báo chưa nhận được tiền"
                                         title="Chưa nhận"
                                         disabled={isAnyActionBusy}
-                                        onClick={() =>
-                                          void handleResetClaimed(split)
-                                        }
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          void handleResetClaimed(split);
+                                        }}
                                         className="flex h-9 w-9 items-center justify-center rounded-full bg-rose-500/10 text-rose-600 ring-1 ring-rose-500/20 transition-all hover:bg-rose-500 hover:text-white active:scale-90 disabled:opacity-50"
                                       >
                                         {isResetSpinning ? (
@@ -905,22 +1068,24 @@ function SettleViewContent() {
                             );
                           })}
 
-                          {hasOverflow && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setExpandedReceiveGroups((prev) => ({
-                                  ...prev,
-                                  [receiveGroupKey]: !isExpanded,
-                                }))
-                              }
-                              className="flex w-full items-center justify-center pt-2.5 text-xs font-semibold text-sky-600 hover:text-sky-700"
-                            >
-                              {isExpanded
-                                ? "Thu gọn"
-                                : `Xem thêm ${group.allPendingSplits.length - GROUP_PREVIEW_LIMIT} khoản nữa`}
-                            </button>
-                          )}
+                          <GroupOverflowFooter
+                            totalCount={group.allPendingSplits.length}
+                            visibleCount={visibleLimit}
+                            onShowMore={() =>
+                              setGroupVisibleCounts((prev) => ({
+                                ...prev,
+                                [receiveGroupKey]:
+                                  (prev[receiveGroupKey] ??
+                                    GROUP_PREVIEW_LIMIT) + GROUP_EXPAND_STEP,
+                              }))
+                            }
+                            onCollapse={() =>
+                              setGroupVisibleCounts((prev) => ({
+                                ...prev,
+                                [receiveGroupKey]: GROUP_PREVIEW_LIMIT,
+                              }))
+                            }
+                          />
                         </>
                       );
                     })()}
@@ -934,27 +1099,103 @@ function SettleViewContent() {
 
       {/* TAB 3: ĐÃ XONG */}
       {tab === "done" && (
-        <div className="space-y-2.5">
-          {(doneItems.length > 10 || normalizedDoneSearch.length > 0) && (
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-              <input
-                type="text"
-                value={doneSearch}
-                onChange={(e) => setDoneSearch(e.target.value)}
-                placeholder="Tìm giao dịch đã xong..."
-                className="glass-input w-full rounded-xl py-2 pl-8.5 pr-8 text-xs placeholder:text-slate-400"
-              />
-              {doneSearch && (
+        <div className="space-y-3">
+          {doneItems.length > 0 && (
+            <div className="space-y-2">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={doneSearch}
+                  onChange={(e) => setDoneSearch(e.target.value)}
+                  placeholder="Tìm giao dịch đã xong..."
+                  className="glass-input w-full rounded-xl py-2 pl-8.5 pr-8 text-xs placeholder:text-slate-400"
+                />
+                {doneSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setDoneSearch("")}
+                    aria-label="Xóa tìm kiếm"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-slate-400 hover:text-slate-700"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+
+              <div className="no-scrollbar -mx-1 -my-1 flex items-center gap-1.5 overflow-x-auto px-1 py-1.5">
                 <button
                   type="button"
-                  onClick={() => setDoneSearch("")}
-                  aria-label="Xóa tìm kiếm"
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-slate-400 hover:text-slate-700"
+                  onClick={() => {
+                    setDoneDirectionFilter("all");
+                    setDoneGroupFilter("all");
+                  }}
+                  className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-semibold transition-all active:scale-[0.97] ${
+                    doneDirectionFilter === "all" && doneGroupFilter === "all"
+                      ? "bg-blue-600 text-white shadow-sm shadow-blue-600/25 ring-1 ring-inset ring-blue-600"
+                      : "bg-white/85 text-slate-600 ring-1 ring-inset ring-slate-200/80 hover:bg-white hover:text-blue-600"
+                  }`}
                 >
-                  <X className="h-3.5 w-3.5" />
+                  Tất cả
                 </button>
-              )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDoneDirectionFilter((prev) =>
+                      prev === "in" ? "all" : "in",
+                    )
+                  }
+                  className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-semibold transition-all active:scale-[0.97] ${
+                    doneDirectionFilter === "in"
+                      ? "bg-blue-600 text-white shadow-sm shadow-blue-600/25 ring-1 ring-inset ring-blue-600"
+                      : "bg-white/85 text-slate-600 ring-1 ring-inset ring-slate-200/80 hover:bg-white hover:text-blue-600"
+                  }`}
+                >
+                  Đã thu (+)
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDoneDirectionFilter((prev) =>
+                      prev === "out" ? "all" : "out",
+                    )
+                  }
+                  className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-semibold transition-all active:scale-[0.97] ${
+                    doneDirectionFilter === "out"
+                      ? "bg-blue-600 text-white shadow-sm shadow-blue-600/25 ring-1 ring-inset ring-blue-600"
+                      : "bg-white/85 text-slate-600 ring-1 ring-inset ring-slate-200/80 hover:bg-white hover:text-blue-600"
+                  }`}
+                >
+                  Đã trả (-)
+                </button>
+
+                <span
+                  className="mx-0.5 h-3.5 w-px shrink-0 bg-slate-300/80"
+                  aria-hidden="true"
+                />
+
+                {DONE_GROUP_CHIPS.map((chip) => {
+                  const active = doneGroupFilter === chip.id;
+                  return (
+                    <button
+                      key={chip.id}
+                      type="button"
+                      onClick={() =>
+                        setDoneGroupFilter((prev) =>
+                          prev === chip.id ? "all" : chip.id,
+                        )
+                      }
+                      className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-semibold transition-all active:scale-[0.97] ${
+                        active
+                          ? "bg-blue-600 text-white shadow-sm shadow-blue-600/25 ring-1 ring-inset ring-blue-600"
+                          : "bg-white/85 text-slate-600 ring-1 ring-inset ring-slate-200/80 hover:bg-white hover:text-blue-600"
+                      }`}
+                    >
+                      {chip.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
 
@@ -971,55 +1212,151 @@ function SettleViewContent() {
               </p>
               <button
                 type="button"
-                onClick={() => setDoneSearch("")}
-                className="mt-2 rounded-xl bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white"
+                onClick={() => {
+                  setDoneSearch("");
+                  setDoneDirectionFilter("all");
+                  setDoneGroupFilter("all");
+                }}
+                className="mt-2.5 rounded-xl bg-linear-to-r from-blue-600 to-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-md shadow-blue-600/25 ring-1 ring-inset ring-white/20 transition-all hover:from-blue-700 hover:to-indigo-700 active:scale-[0.97]"
               >
-                Xóa tìm kiếm
+                Xóa bộ lọc
               </button>
             </div>
           ) : (
-            <>
-              {visibleDoneItems.map(({ split, expense }) => {
-                const payer = memberMap.get(expense.paid_by);
-                const debtor = memberMap.get(split.member_id);
-                const isIncoming = expense.paid_by === currentMember.id;
+            <div>
+              {doneDailyGroups.map((group, dayIndex) => {
+                const collapseKey = `${selectedCycleId}:${group.dateKey}`;
+                const hasManualToggle = collapseKey in doneCollapsedDays;
+                const isCollapsed = normalizedDoneSearch
+                  ? false
+                  : hasManualToggle
+                    ? Boolean(doneCollapsedDays[collapseKey])
+                    : dayIndex >= 3;
 
                 return (
-                  <div
-                    key={split.id}
-                    className="glass-card flex items-center justify-between gap-3 p-3.5"
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold text-slate-900">
-                        {expense.title}
-                      </p>
-                      <p className="mt-0.5 text-xs text-slate-500">
-                        {isIncoming
-                          ? `Nhận từ ${debtor?.display_name ?? "bạn"}${debtor?.left_at ? " (Đã rời)" : ""}`
-                          : `Đã trả ${payer?.display_name ?? "bạn"}${payer?.left_at ? " (Đã rời)" : ""}`}{" "}
-                        • {formatPaymentMethod(split.payment_method)}
-                      </p>
-                      {split.confirmed_at && (
-                        <p className="mt-0.5 text-[11px] text-slate-400">
-                          {formatShortDateTime(split.confirmed_at)}
-                        </p>
-                      )}
-                    </div>
-
-                    <div className="shrink-0 text-right">
-                      <p
-                        className={`text-sm font-bold tabular-nums ${
-                          isIncoming ? "text-teal-600" : "text-slate-700"
-                        }`}
-                      >
-                        {isIncoming ? "+" : "-"}
-                        {formatVND(split.amount)}
-                      </p>
-                      <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-teal-600">
-                        <CheckCircle2 className="h-3 w-3" />
-                        Đã xong
+                  <div key={group.dateKey} className="mt-4 first:mt-1">
+                    <button
+                      type="button"
+                      aria-expanded={!isCollapsed}
+                      onClick={() =>
+                        setDoneCollapsedDays((prev) => ({
+                          ...prev,
+                          [collapseKey]: !isCollapsed,
+                        }))
+                      }
+                      className="mb-2 flex w-full cursor-pointer items-center justify-between gap-2 px-1.5 py-1.5 text-xs font-semibold text-slate-500 transition-colors hover:text-slate-800"
+                    >
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <ChevronDown
+                          className={`h-3.5 w-3.5 shrink-0 transition-transform duration-200 ${
+                            isCollapsed ? "-rotate-90" : ""
+                          }`}
+                        />
+                        <span className="truncate">{group.dayLabel}</span>
+                        <span className="shrink-0 rounded-full bg-slate-200/70 px-1.5 py-0.5 text-[10px] text-slate-600 tabular-nums">
+                          {group.items.length} giao dịch
+                        </span>
                       </span>
-                    </div>
+
+                      <span className="flex shrink-0 items-center gap-1.5 tabular-nums">
+                        {group.inTotal > 0 && group.outTotal > 0 ? (
+                          <>
+                            <span className="text-teal-600">
+                              Thu +{formatCompactVND(group.inTotal)}
+                            </span>
+                            <span className="text-slate-300">•</span>
+                            <span className="text-slate-600">
+                              Trả -{formatCompactVND(group.outTotal)}
+                            </span>
+                          </>
+                        ) : group.inTotal > 0 ? (
+                          <span className="text-teal-600">
+                            Tổng thu +{formatVND(group.inTotal)}
+                          </span>
+                        ) : (
+                          <span className="text-slate-600">
+                            Tổng trả -{formatVND(group.outTotal)}
+                          </span>
+                        )}
+                      </span>
+                    </button>
+
+                    {!isCollapsed && (
+                      <div className="glass-card divide-y divide-slate-200/85 overflow-hidden rounded-3xl">
+                        {group.items.map(({ split, expense }) => {
+                          const payer = memberMap.get(expense.paid_by);
+                          const debtor = memberMap.get(split.member_id);
+                          const isIncoming =
+                            expense.paid_by === currentMember.id;
+                          const timestampIso = getDoneItemTimestampIso(
+                            split,
+                            expense,
+                          );
+                          const shortTime =
+                            formatVietnamTimeHHmm(timestampIso);
+
+                          return (
+                            <div
+                              key={split.id}
+                              role="button"
+                              tabIndex={0}
+                              onClick={() => openExpenseDetail(expense)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter" || e.key === " ") {
+                                  openExpenseDetail(expense);
+                                }
+                              }}
+                              className="flex cursor-pointer items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-slate-900/[0.025] active:bg-slate-900/[0.04]"
+                            >
+                              <div className="min-w-0 flex-1 space-y-1">
+                                <div className="flex min-w-0 items-center gap-2">
+                                  <p className="truncate text-[15px] font-semibold text-slate-900">
+                                    {expense.title}
+                                  </p>
+                                  <span className="inline-flex shrink-0 items-center rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 ring-1 ring-emerald-500/20">
+                                    ✓ Đã xong
+                                  </span>
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs">
+                                  <span className="text-slate-600">
+                                    {isIncoming
+                                      ? `Nhận từ ${debtor?.display_name ?? "bạn"}${debtor?.left_at ? " (Đã rời)" : ""}`
+                                      : `Đã trả ${payer?.display_name ?? "bạn"}${payer?.left_at ? " (Đã rời)" : ""}`}
+                                  </span>
+                                  <span className="text-slate-300">•</span>
+                                  <span className="text-slate-500">
+                                    {formatPaymentMethod(split.payment_method)}
+                                  </span>
+                                  {shortTime && (
+                                    <>
+                                      <span className="text-slate-300">•</span>
+                                      <span className="text-slate-400 tabular-nums">
+                                        {shortTime}
+                                      </span>
+                                    </>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className="flex shrink-0 items-center gap-2">
+                                <span
+                                  className={`text-[15px] font-bold tabular-nums ${
+                                    isIncoming
+                                      ? "text-teal-600"
+                                      : "text-slate-700"
+                                  }`}
+                                >
+                                  {isIncoming ? "+" : "-"}
+                                  {formatVND(split.amount)}
+                                </span>
+                                <ChevronRight className="h-4 w-4 shrink-0 text-slate-300" />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -1033,12 +1370,12 @@ function SettleViewContent() {
                       count: doneVisibleCount + DONE_PAGE_SIZE,
                     })
                   }
-                  className="flex w-full items-center justify-center rounded-2xl border border-white/80 bg-white/75 py-2.5 text-xs font-semibold text-slate-700 shadow-2xs transition-all hover:bg-white active:scale-[0.98]"
+                  className="mt-3 flex w-full items-center justify-center rounded-2xl border border-white/80 bg-white/75 py-2.5 text-xs font-semibold text-slate-700 shadow-2xs transition-all hover:bg-white active:scale-[0.98]"
                 >
-                  Xem thêm (còn {remainingDoneCount} khoản)
+                  Xem thêm (còn {remainingDoneCount} giao dịch)
                 </button>
               )}
-            </>
+            </div>
           )}
         </div>
       )}
@@ -1099,16 +1436,16 @@ function SettleViewContent() {
                     "cash",
                   )
                 }
-                className="flex flex-1 items-center justify-center gap-1.5 rounded-2xl bg-slate-900 py-3 text-sm font-semibold text-white shadow-md shadow-slate-900/15 ring-1 ring-inset ring-white/15 transition-all hover:bg-slate-800 active:scale-[0.98] disabled:opacity-60"
+                className="flex flex-1 items-center justify-center gap-1.5 rounded-2xl bg-linear-to-r from-teal-600 to-emerald-600 py-3 text-sm font-semibold text-white shadow-md shadow-teal-600/25 ring-1 ring-inset ring-white/20 transition-all hover:from-teal-700 hover:to-emerald-700 active:scale-[0.98] disabled:opacity-60"
               >
                 {isAnyActionBusy ? (
                   <>
-                    <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
+                    <Loader2 className="h-4 w-4 animate-spin text-white" />
                     Đang duyệt...
                   </>
                 ) : (
                   <>
-                    <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                    <CheckCircle2 className="h-4 w-4 text-white" />
                     Xác nhận đã nhận
                   </>
                 )}
@@ -1118,16 +1455,38 @@ function SettleViewContent() {
         </div>
       )}
 
+      <ExpenseDetailModal
+        expense={activeSelectedExpense}
+        memberMap={memberMap}
+        currentMemberId={currentMember.id}
+        isRoomAdmin={
+          currentMember.role === "admin" || currentMember.role === "owner"
+        }
+        auditLogs={auditLogs}
+        loadingLogs={loadingLogs}
+        actionSplitId={detailBusySplitAction?.splitId ?? null}
+        deletingId={deletingId}
+        deleteError={deleteError}
+        canDelete={!isViewingPastCycle}
+        onClose={closeExpenseDetail}
+        onPaySplit={(split, payer) => {
+          if (!activeSelectedExpense) return;
+          const targetExpense = activeSelectedExpense;
+          closeExpenseDetail();
+          setPayContext({
+            splits: [{ split, expense: targetExpense }],
+            toMember: payer,
+          });
+        }}
+        onSplitAction={handleDetailSplitAction}
+        onDeleteExpense={handleSoftDelete}
+      />
+
       <PaymentSheet
         open={Boolean(payContext)}
         onClose={() => setPayContext(null)}
         splits={payContext?.splits ?? []}
         toMember={payContext?.toMember}
-      />
-
-      <CycleSwitcherSheet
-        open={cycleSwitcherOpen}
-        onClose={() => setCycleSwitcherOpen(false)}
       />
     </div>
   );

@@ -422,6 +422,7 @@ SET search_path = public
 AS $$
 DECLARE
   v_actor_member_id UUID;
+  v_recent_count INTEGER;
   v_cycle_id UUID;
   v_expense_id UUID;
   v_splits_sum INTEGER;
@@ -432,6 +433,16 @@ BEGIN
 
   IF v_actor_member_id IS NULL THEN
     RAISE EXCEPTION 'Bạn không thuộc phòng này';
+  END IF;
+
+  -- Chống spam tạo rác hàng loạt (vẫn thoải mái cho nhập gộp 15-20 món/lần)
+  SELECT COUNT(*) INTO v_recent_count
+  FROM public.expenses
+  WHERE room_id = p_room_id
+    AND created_at > now() - interval '5 minutes';
+
+  IF v_recent_count >= 30 THEN
+    RAISE EXCEPTION 'Phòng vừa ghi quá nhiều khoản trong 5 phút qua, vui lòng đợi lát nữa';
   END IF;
 
   SELECT id INTO v_cycle_id
@@ -504,6 +515,7 @@ AS $$
 DECLARE
   v_split RECORD;
   v_actor_member_id UUID;
+  v_old_status TEXT;
 BEGIN
   SELECT s.*, e.room_id, e.paid_by
   INTO v_split
@@ -515,9 +527,13 @@ BEGIN
     RAISE EXCEPTION 'Không tìm thấy khoản chia này';
   END IF;
 
+  IF v_split.member_id = v_split.paid_by THEN
+    RAISE EXCEPTION 'Không thể thao tác trên phần chi của chính người ứng tiền';
+  END IF;
+
   SELECT id INTO v_actor_member_id
   FROM public.room_members
-  WHERE room_id = v_split.room_id AND user_id = auth.uid();
+  WHERE room_id = v_split.room_id AND user_id = auth.uid() AND left_at IS NULL;
 
   IF v_actor_member_id IS NULL THEN
     RAISE EXCEPTION 'Bạn không thuộc phòng này';
@@ -546,16 +562,127 @@ BEGIN
     WHERE id = p_split_id;
 
   ELSIF p_action = 'reset' THEN
-    IF v_actor_member_id <> v_split.member_id AND v_actor_member_id <> v_split.paid_by THEN
-      RAISE EXCEPTION 'Không có quyền hoàn tác khoản này';
+    v_old_status := v_split.status;
+
+    IF v_old_status = 'confirmed' THEN
+      IF v_actor_member_id <> v_split.paid_by THEN
+        RAISE EXCEPTION 'Chỉ người ứng tiền mới có quyền hoàn tác khoản đã xác nhận';
+      END IF;
+    ELSE
+      IF v_actor_member_id <> v_split.member_id AND v_actor_member_id <> v_split.paid_by THEN
+        RAISE EXCEPTION 'Không có quyền hoàn tác khoản này';
+      END IF;
     END IF;
+
     UPDATE public.expense_splits
     SET status = 'unpaid', payment_method = NULL, paid_at = NULL, confirmed_at = NULL
     WHERE id = p_split_id;
 
+    IF v_old_status = 'confirmed' THEN
+      INSERT INTO public.expense_audit_logs (
+        expense_id, actor_member_id, action, old_data, new_data
+      )
+      VALUES (
+        v_split.expense_id,
+        v_actor_member_id,
+        'update',
+        jsonb_build_object(
+          'type', 'split_reset',
+          'member_id', v_split.member_id,
+          'old_status', v_old_status,
+          'new_status', 'unpaid',
+          'amount', v_split.amount
+        ),
+        jsonb_build_object(
+          'type', 'split_reset',
+          'member_id', v_split.member_id,
+          'old_status', v_old_status,
+          'new_status', 'unpaid',
+          'amount', v_split.amount
+        )
+      );
+    END IF;
+
   ELSE
     RAISE EXCEPTION 'Hành động không hợp lệ';
   END IF;
+END;
+$$;
+
+-- 3.5b. Xóa khoản chi an toàn (xóa cứng nếu < 10 phút, xóa mềm + Audit Log nếu > 10 phút)
+CREATE OR REPLACE FUNCTION public.soft_delete_expense(p_expense_id UUID)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_expense RECORD;
+  v_actor RECORD;
+  v_cycle_status TEXT;
+BEGIN
+  SELECT * INTO v_expense
+  FROM public.expenses
+  WHERE id = p_expense_id AND deleted_at IS NULL;
+
+  IF v_expense IS NULL THEN
+    RAISE EXCEPTION 'Khoản chi không tồn tại hoặc đã bị xóa';
+  END IF;
+
+  SELECT id, role INTO v_actor
+  FROM public.room_members
+  WHERE room_id = v_expense.room_id
+    AND user_id = auth.uid()
+    AND left_at IS NULL;
+
+  IF v_actor IS NULL THEN
+    RAISE EXCEPTION 'Bạn không thuộc phòng này';
+  END IF;
+
+  IF v_actor.id <> v_expense.paid_by AND v_actor.role <> 'admin' THEN
+    RAISE EXCEPTION 'Chỉ người ứng tiền hoặc trưởng phòng mới được xóa khoản chi này';
+  END IF;
+
+  SELECT status INTO v_cycle_status
+  FROM public.settlement_cycles
+  WHERE id = v_expense.cycle_id;
+
+  IF v_cycle_status <> 'open' THEN
+    RAISE EXCEPTION 'Không thể xóa khoản chi thuộc kỳ đã chốt';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1
+    FROM public.expense_splits
+    WHERE expense_id = p_expense_id
+      AND member_id <> v_expense.paid_by
+      AND status IN ('claimed', 'confirmed')
+  ) THEN
+    RAISE EXCEPTION 'Không thể xóa vì đã có thành viên thanh toán. Hãy hoàn tác về Chưa trả trước.';
+  END IF;
+
+  -- Nếu mới tạo trong vòng 10 phút -> xóa cứng luôn (tự cascade splits & audit logs, 0 byte rác)
+  IF v_expense.created_at > now() - interval '10 minutes' THEN
+    DELETE FROM public.expenses WHERE id = p_expense_id;
+    RETURN;
+  END IF;
+
+  -- Nếu đã tạo quá 10 phút -> xóa mềm + lưu nhật ký minh bạch
+  UPDATE public.expenses
+  SET deleted_at = now()
+  WHERE id = p_expense_id;
+
+  INSERT INTO public.expense_audit_logs (expense_id, actor_member_id, action, old_data)
+  VALUES (
+    p_expense_id,
+    v_actor.id,
+    'delete',
+    jsonb_build_object(
+      'title', v_expense.title,
+      'total_amount', v_expense.total_amount,
+      'paid_by', v_expense.paid_by
+    )
+  );
 END;
 $$;
 
@@ -665,6 +792,12 @@ BEGIN
     VALUES (p_room_id, v_cur_name, 'open')
     RETURNING id INTO v_new_cycle_id;
 
+    -- Tự động dọn rác các khoản đã xóa mềm quá 30 ngày của phòng
+    DELETE FROM public.expenses
+    WHERE room_id = p_room_id
+      AND deleted_at IS NOT NULL
+      AND deleted_at < now() - interval '30 days';
+
     RETURN jsonb_build_object(
       'cycle_id', v_new_cycle_id,
       'name', v_cur_name,
@@ -700,6 +833,12 @@ BEGIN
     INSERT INTO public.settlement_cycles (room_id, name, status)
     VALUES (p_room_id, v_cur_name, 'open')
     RETURNING id INTO v_new_cycle_id;
+
+    -- Tự động dọn rác các khoản đã xóa mềm quá 30 ngày của phòng
+    DELETE FROM public.expenses
+    WHERE room_id = p_room_id
+      AND deleted_at IS NOT NULL
+      AND deleted_at < now() - interval '30 days';
 
     RETURN jsonb_build_object(
       'cycle_id', v_new_cycle_id,

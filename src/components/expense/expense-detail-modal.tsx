@@ -11,12 +11,22 @@ import type {
   ExpenseSplit,
   RoomMember,
 } from "@/types";
-import { History, Loader2, RotateCcw, Trash2, X } from "lucide-react";
+import {
+  AlertTriangle,
+  Check,
+  History,
+  Loader2,
+  RotateCcw,
+  Trash2,
+  X,
+} from "lucide-react";
+import { useState } from "react";
 
 interface ExpenseDetailModalProps {
   expense: ExpenseItem | null;
   memberMap: Map<string, RoomMember>;
   currentMemberId: string;
+  isRoomAdmin?: boolean;
   auditLogs: ExpenseAuditLog[];
   loadingLogs: boolean;
   actionSplitId: string | null;
@@ -25,23 +35,62 @@ interface ExpenseDetailModalProps {
   canDelete?: boolean;
   onClose: () => void;
   onPaySplit: (split: ExpenseSplit, toMember: RoomMember | undefined) => void;
-  onSplitAction: (split: ExpenseSplit, action: "confirm" | "reset") => void;
-  onDeleteExpense: (expenseId: string) => void;
+  onSplitAction: (
+    split: ExpenseSplit,
+    action: "confirm" | "reset",
+  ) => Promise<string | null | void> | void;
+  onDeleteExpense: (expenseId: string) => Promise<void> | void;
 }
 
-function formatAuditAction(action: string): string {
-  const lower = action.toLowerCase();
-  if (lower.includes("create") || lower.includes("insert"))
+type ConfirmPromptState =
+  | {
+      kind: "reset_confirmed";
+      split: ExpenseSplit;
+      memberName: string;
+    }
+  | {
+      kind: "confirm_unpaid";
+      split: ExpenseSplit;
+      memberName: string;
+    }
+  | {
+      kind: "delete_expense";
+    };
+
+function formatAuditEntry(
+  log: ExpenseAuditLog,
+  memberMap: Map<string, RoomMember>,
+): string {
+  const action = log.action.toLowerCase();
+  if (action.includes("create") || action.includes("insert")) {
     return "Tạo khoản chi";
-  if (lower.includes("delete") || lower.includes("soft")) return "Đã xóa";
-  if (lower.includes("update") || lower.includes("edit")) return "Cập nhật";
-  return action;
+  }
+  if (action.includes("delete") || action.includes("soft")) {
+    return "Đã xóa khoản chi";
+  }
+  if (action.includes("update") || action.includes("edit")) {
+    const data = log.new_data ?? log.old_data;
+    if (
+      data &&
+      typeof data === "object" &&
+      (data.type === "split_reset" ||
+        (data.old_status === "confirmed" && data.new_status === "unpaid"))
+    ) {
+      const targetId =
+        typeof data.member_id === "string" ? data.member_id : "";
+      const targetName = memberMap.get(targetId)?.display_name ?? "thành viên";
+      return `Hoàn tác ${targetName} về Chưa trả`;
+    }
+    return "Cập nhật";
+  }
+  return log.action;
 }
 
 export function ExpenseDetailModal({
   expense,
   memberMap,
   currentMemberId,
+  isRoomAdmin = false,
   auditLogs,
   loadingLogs,
   actionSplitId,
@@ -53,20 +102,79 @@ export function ExpenseDetailModal({
   onSplitAction,
   onDeleteExpense,
 }: ExpenseDetailModalProps) {
+  const [confirmState, setConfirmState] = useState<{
+    expenseId: string;
+    prompt: ConfirmPromptState;
+  } | null>(null);
+  const [actionError, setActionError] = useState<{
+    expenseId: string;
+    message: string;
+  } | null>(null);
+
   if (!expense) return null;
+
+  const activePrompt =
+    confirmState?.expenseId === expense.id ? confirmState.prompt : null;
+  const visibleActionError =
+    actionError?.expenseId === expense.id ? actionError.message : null;
+
+  const isPayerOwner = expense.paid_by === currentMemberId;
+  const canUserDelete = isPayerOwner || isRoomAdmin;
+  const blockingPaidSplits = expense.splits.filter(
+    (s) =>
+      s.member_id !== expense.paid_by &&
+      (s.status === "claimed" || s.status === "confirmed"),
+  );
+  const blockingNames = blockingPaidSplits.map(
+    (s) => memberMap.get(s.member_id)?.display_name ?? "Thành viên",
+  );
+  const isDeleteBlockedByPayments = blockingPaidSplits.length > 0;
+  const isPromptBusy =
+    (activePrompt?.kind === "delete_expense" && deletingId === expense.id) ||
+    ((activePrompt?.kind === "reset_confirmed" ||
+      activePrompt?.kind === "confirm_unpaid") &&
+      actionSplitId === activePrompt.split.id);
+
+  async function handleRunSplitAction(
+    split: ExpenseSplit,
+    action: "confirm" | "reset",
+  ) {
+    if (!expense) return;
+    setActionError(null);
+    const err = await onSplitAction(split, action);
+    if (typeof err === "string" && err) {
+      setActionError({ expenseId: expense.id, message: err });
+    }
+    setConfirmState(null);
+  }
+
+  async function handleConfirmPrompt() {
+    if (!expense || !activePrompt) return;
+    if (activePrompt.kind === "reset_confirmed") {
+      await handleRunSplitAction(activePrompt.split, "reset");
+    } else if (activePrompt.kind === "confirm_unpaid") {
+      await handleRunSplitAction(activePrompt.split, "confirm");
+    } else {
+      await onDeleteExpense(expense.id);
+      setConfirmState(null);
+    }
+  }
 
   return (
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/35 backdrop-blur-md sm:items-center sm:p-4"
-      onClick={onClose}
+      onClick={() => {
+        setConfirmState(null);
+        onClose();
+      }}
     >
       <div
         className="liquid-glass-sheet w-full max-w-md max-h-[85dvh] overflow-y-auto rounded-t-4xl p-5 sm:rounded-4xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-3 flex items-start justify-between gap-3">
-          <div>
-            <h3 className="text-base font-bold text-slate-900">
+          <div className="min-w-0">
+            <h3 className="truncate text-base font-bold text-slate-900">
               {expense.title}
             </h3>
             <p className="mt-0.5 text-xs text-slate-500">
@@ -77,7 +185,10 @@ export function ExpenseDetailModal({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={() => {
+              setConfirmState(null);
+              onClose();
+            }}
             aria-label="Đóng"
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-900/5 text-slate-500 hover:bg-slate-900/10"
           >
@@ -87,95 +198,212 @@ export function ExpenseDetailModal({
 
         <div className="mb-4 rounded-2xl border border-white/80 bg-white/70 p-3.5 text-center">
           <p className="text-xs font-medium text-slate-500">Tổng số tiền</p>
-          <p className="mt-0.5 text-2xl font-bold text-[#007AFF] tabular-nums">
+          <p className="mt-0.5 text-2xl font-bold text-sky-600 tabular-nums">
             {formatVND(expense.total_amount)}
           </p>
         </div>
 
-        {/* Split Breakdown with Per-Item Payment Status */}
+        {/* Split Breakdown with Fixed-Width Aligned Action Column */}
         <div className="mb-4">
           <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
             Chi tiết & Trạng thái trả
           </h4>
+
+          {visibleActionError && (
+            <div className="mb-2.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
+              {visibleActionError}
+            </div>
+          )}
+
           <div className="divide-y divide-slate-100 rounded-2xl border border-white/80 bg-white/75 px-3.5">
             {expense.splits.map((split) => {
               const member = memberMap.get(split.member_id);
+              const memberName = member?.display_name ?? "Thành viên";
               const payer = memberMap.get(expense.paid_by);
               const isMe = split.member_id === currentMemberId;
-              const isPayerOwner = expense.paid_by === currentMemberId;
+              const isPayerSplit = split.member_id === expense.paid_by;
+              const isBusy = actionSplitId === split.id;
 
               return (
                 <div
                   key={split.id}
                   className="flex items-center justify-between gap-2 py-2.5 text-sm"
                 >
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <p className="truncate font-semibold text-slate-800">
-                      {member?.display_name ?? "Thành viên"}
-                      {isMe ? " (Bạn)" : ""}
+                      <span className={isMe ? "text-sky-600" : undefined}>
+                        {memberName}
+                        {isMe ? " (Bạn)" : ""}
+                      </span>
                       {member?.left_at ? " (Đã rời)" : ""}
                     </p>
                     <p className="text-[11px]">
-                      {split.status === "confirmed" && (
+                      {isPayerSplit ? (
+                        <span className="font-medium text-teal-600">
+                          Người ứng tiền
+                        </span>
+                      ) : split.status === "confirmed" ? (
                         <span className="font-medium text-emerald-600">
                           Đã xong
                           {split.payment_method
                             ? ` (${formatPaymentMethod(split.payment_method)})`
                             : ""}
                         </span>
-                      )}
-                      {split.status === "claimed" && (
+                      ) : split.status === "claimed" ? (
                         <span className="font-medium text-amber-600">
-                          Chờ duyệt ({formatPaymentMethod(split.payment_method)})
+                          Chờ duyệt ({formatPaymentMethod(split.payment_method)}
+                          )
                         </span>
-                      )}
-                      {split.status === "unpaid" && (
-                        <span className="font-medium text-orange-500">
+                      ) : (
+                        <span className="font-medium text-rose-600">
                           Chưa trả
                         </span>
                       )}
                     </p>
                   </div>
 
-                  <div className="flex shrink-0 items-center gap-2">
-                    <span className="font-bold text-slate-900 tabular-nums">
+                  {/* Right Column: aligned monetary amount + fixed-width action slot */}
+                  <div className="flex shrink-0 items-center justify-end gap-2">
+                    <span className="text-right font-bold text-slate-900 tabular-nums">
                       {formatVND(split.amount)}
                     </span>
 
-                    {isMe && split.status === "unpaid" && (
-                      <button
-                        type="button"
-                        onClick={() => onPaySplit(split, payer)}
-                        className="rounded-xl bg-[#007AFF] px-2.5 py-1 text-xs font-semibold text-white active:scale-[0.97]"
-                      >
-                        Trả
-                      </button>
-                    )}
+                    <div className="flex w-17 shrink-0 items-center justify-end gap-1.5">
+                      {isPayerSplit ? null : isPayerOwner ? (
+                        <>
+                          {split.status === "unpaid" && (
+                            <button
+                              type="button"
+                              title="Xác nhận đã thu trực tiếp"
+                              aria-label="Xác nhận đã thu trực tiếp"
+                              disabled={isBusy}
+                              onClick={() =>
+                                setConfirmState({
+                                  expenseId: expense.id,
+                                  prompt: {
+                                    kind: "confirm_unpaid",
+                                    split,
+                                    memberName,
+                                  },
+                                })
+                              }
+                              className="flex h-7 w-7 items-center justify-center rounded-full bg-emerald-500/12 text-emerald-600 ring-1 ring-emerald-500/25 transition-all hover:bg-emerald-500 hover:text-white active:scale-90 disabled:opacity-50"
+                            >
+                              {isBusy ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Check
+                                  className="h-3.5 w-3.5"
+                                  strokeWidth={2.5}
+                                />
+                              )}
+                            </button>
+                          )}
 
-                    {isPayerOwner && split.status === "claimed" && (
-                      <button
-                        type="button"
-                        disabled={actionSplitId === split.id}
-                        onClick={() => onSplitAction(split, "confirm")}
-                        className="rounded-xl bg-emerald-500 px-2.5 py-1 text-xs font-semibold text-white active:scale-[0.97]"
-                      >
-                        Duyệt
-                      </button>
-                    )}
+                          {split.status === "claimed" && (
+                            <>
+                              <button
+                                type="button"
+                                title="Xác nhận đã nhận"
+                                aria-label="Xác nhận đã nhận"
+                                disabled={isBusy}
+                                onClick={() =>
+                                  void handleRunSplitAction(split, "confirm")
+                                }
+                                className="flex h-7 w-7 items-center justify-center rounded-full bg-emerald-500/12 text-emerald-600 ring-1 ring-emerald-500/25 transition-all hover:bg-emerald-500 hover:text-white active:scale-90 disabled:opacity-50"
+                              >
+                                {isBusy ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                  <Check
+                                    className="h-3.5 w-3.5"
+                                    strokeWidth={2.5}
+                                  />
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                title="Chưa nhận được tiền"
+                                aria-label="Chưa nhận được tiền"
+                                disabled={isBusy}
+                                onClick={() =>
+                                  void handleRunSplitAction(split, "reset")
+                                }
+                                className="flex h-7 w-7 items-center justify-center rounded-full bg-rose-500/10 text-rose-600 ring-1 ring-rose-500/20 transition-all hover:bg-rose-500 hover:text-white active:scale-90 disabled:opacity-50"
+                              >
+                                <RotateCcw
+                                  className="h-3.5 w-3.5"
+                                  strokeWidth={2.25}
+                                />
+                              </button>
+                            </>
+                          )}
 
-                    {isPayerOwner &&
-                      split.member_id !== expense.paid_by &&
-                      split.status !== "unpaid" && (
-                        <button
-                          type="button"
-                          title="Hoàn tác về chưa trả"
-                          disabled={actionSplitId === split.id}
-                          onClick={() => onSplitAction(split, "reset")}
-                          className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-                        >
-                          <RotateCcw className="h-3.5 w-3.5" />
-                        </button>
+                          {split.status === "confirmed" && (
+                            <button
+                              type="button"
+                              title="Hoàn tác về Chưa trả"
+                              aria-label="Hoàn tác về Chưa trả"
+                              disabled={isBusy}
+                              onClick={() =>
+                                setConfirmState({
+                                  expenseId: expense.id,
+                                  prompt: {
+                                    kind: "reset_confirmed",
+                                    split,
+                                    memberName,
+                                  },
+                                })
+                              }
+                              className="flex h-7 w-7 items-center justify-center rounded-full bg-slate-100 text-slate-500 ring-1 ring-slate-200/80 transition-all hover:bg-rose-50 hover:text-rose-600 active:scale-90 disabled:opacity-50"
+                            >
+                              {isBusy ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <RotateCcw
+                                  className="h-3.5 w-3.5"
+                                  strokeWidth={2.25}
+                                />
+                              )}
+                            </button>
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          {isMe && split.status === "unpaid" && (
+                            <button
+                              type="button"
+                              onClick={() => onPaySplit(split, payer)}
+                              className="whitespace-nowrap rounded-lg bg-linear-to-r from-blue-600 via-indigo-600 to-violet-600 px-2 py-1 text-[11px] font-semibold text-white shadow-xs transition-all hover:brightness-105 active:scale-[0.97]"
+                            >
+                              Trả ngay
+                            </button>
+                          )}
+
+                          {isMe && split.status === "claimed" && (
+                            <button
+                              type="button"
+                              title="Hoàn tác báo nhầm"
+                              aria-label="Hoàn tác báo nhầm"
+                              disabled={isBusy}
+                              onClick={() =>
+                                void handleRunSplitAction(split, "reset")
+                              }
+                              className="flex h-7 w-7 items-center justify-center rounded-full bg-slate-100 text-slate-500 ring-1 ring-slate-200/80 transition-all hover:bg-rose-50 hover:text-rose-600 active:scale-90 disabled:opacity-50"
+                            >
+                              {isBusy ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <RotateCcw
+                                  className="h-3.5 w-3.5"
+                                  strokeWidth={2.25}
+                                />
+                              )}
+                            </button>
+                          )}
+                        </>
                       )}
+                    </div>
                   </div>
                 </div>
               );
@@ -205,15 +433,15 @@ export function ExpenseDetailModal({
                 return (
                   <div
                     key={log.id}
-                    className="flex items-center justify-between rounded-xl bg-white/70 px-3 py-2 text-xs"
+                    className="flex items-center justify-between gap-2 rounded-xl bg-white/70 px-3 py-2 text-xs"
                   >
-                    <span className="text-slate-700">
+                    <span className="min-w-0 truncate text-slate-700">
                       <strong className="font-semibold">
                         {actor?.display_name ?? "Thành viên"}
                       </strong>{" "}
-                      • {formatAuditAction(log.action)}
+                      • {formatAuditEntry(log, memberMap)}
                     </span>
-                    <span className="text-slate-400">
+                    <span className="shrink-0 text-slate-400 tabular-nums">
                       {formatShortDateTime(log.created_at)}
                     </span>
                   </div>
@@ -224,36 +452,179 @@ export function ExpenseDetailModal({
         </div>
 
         {deleteError && (
-          <div className="mb-3 rounded-xl border border-orange-200 bg-orange-50 px-3.5 py-2 text-xs text-orange-700">
+          <div className="mb-3 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-medium text-rose-700">
             {deleteError}
           </div>
         )}
 
-        {canDelete ? (
-          <button
-            type="button"
-            disabled={deletingId === expense.id}
-            onClick={() => onDeleteExpense(expense.id)}
-            className="flex w-full items-center justify-center gap-2 rounded-2xl border border-orange-200 bg-orange-50/90 px-4 py-3 text-sm font-semibold text-orange-600 transition-all hover:bg-orange-100 active:scale-[0.97] disabled:opacity-50"
-          >
-            {deletingId === expense.id ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" />
-                Đang xóa...
-              </>
-            ) : (
-              <>
-                <Trash2 className="h-4 w-4" />
-                Xóa khoản chi
-              </>
-            )}
-          </button>
-        ) : (
-          <p className="rounded-2xl border border-slate-200/80 bg-slate-100/80 px-4 py-2.5 text-center text-xs font-medium text-slate-500">
-            Khoản chi thuộc kỳ cũ — chỉ hỗ trợ thanh toán & xác nhận công nợ
-          </p>
-        )}
+        {/* Role-gated Delete Section */}
+        {canUserDelete &&
+          (canDelete ? (
+            <div className="space-y-2">
+              {isDeleteBlockedByPayments && (
+                <p className="rounded-xl border border-amber-200/80 bg-amber-50/80 px-3.5 py-2 text-xs leading-relaxed text-amber-800">
+                  Không thể xóa vì đã có người thanh toán (
+                  <strong>{blockingNames.join(", ")}</strong>). Hoàn tác về Chưa
+                  trả trước nếu muốn xóa.
+                </p>
+              )}
+
+              <button
+                type="button"
+                disabled={isDeleteBlockedByPayments || deletingId === expense.id}
+                onClick={() =>
+                  setConfirmState({
+                    expenseId: expense.id,
+                    prompt: { kind: "delete_expense" },
+                  })
+                }
+                className={`flex w-full items-center justify-center gap-2 rounded-2xl border px-4 py-3 text-sm font-semibold transition-all ${
+                  isDeleteBlockedByPayments
+                    ? "cursor-not-allowed border-slate-200/80 bg-slate-100/90 text-slate-400"
+                    : "border-rose-200 bg-rose-50/90 text-rose-600 hover:bg-rose-100 active:scale-[0.97] disabled:opacity-50"
+                }`}
+              >
+                {deletingId === expense.id ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Đang xóa...
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="h-4 w-4" />
+                    Xóa khoản chi
+                  </>
+                )}
+              </button>
+            </div>
+          ) : (
+            <p className="rounded-2xl border border-slate-200/80 bg-slate-100/80 px-4 py-2.5 text-center text-xs font-medium text-slate-500">
+              Khoản chi thuộc kỳ cũ — chỉ hỗ trợ thanh toán & xác nhận công nợ
+            </p>
+          ))}
       </div>
+
+      {/* Mandatory Confirmation Dialog for Reset / Direct Confirm / Delete */}
+      {activePrompt && (
+        <div
+          className="fixed inset-0 z-60 flex items-end justify-center bg-slate-900/40 backdrop-blur-xs sm:items-center sm:p-4"
+          onClick={(e) => {
+            e.stopPropagation();
+            if (!isPromptBusy) setConfirmState(null);
+          }}
+        >
+          <div
+            className="liquid-glass-sheet w-full max-w-md rounded-t-4xl p-5 sm:rounded-4xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-2.5 flex items-center gap-2.5">
+              <div
+                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+                  activePrompt.kind === "confirm_unpaid"
+                    ? "bg-emerald-500/12 text-emerald-600"
+                    : "bg-rose-500/12 text-rose-600"
+                }`}
+              >
+                {activePrompt.kind === "confirm_unpaid" ? (
+                  <Check className="h-4.5 w-4.5" strokeWidth={2.5} />
+                ) : (
+                  <AlertTriangle className="h-4.5 w-4.5" />
+                )}
+              </div>
+              <h4 className="text-base font-bold text-slate-900">
+                {activePrompt.kind === "reset_confirmed"
+                  ? "Xác nhận hoàn tác thanh toán"
+                  : activePrompt.kind === "confirm_unpaid"
+                    ? "Xác nhận đã nhận tiền"
+                    : "Xóa khoản chi này?"}
+              </h4>
+            </div>
+
+            <p className="mb-4 text-xs leading-relaxed text-slate-600">
+              {activePrompt.kind === "reset_confirmed" && (
+                <>
+                  Hoàn tác khoản{" "}
+                  <strong className="text-slate-900 tabular-nums">
+                    {formatVND(activePrompt.split.amount)}
+                  </strong>{" "}
+                  của{" "}
+                  <strong className="text-slate-900">
+                    {activePrompt.memberName}
+                  </strong>{" "}
+                  về Chưa trả? Hệ thống sẽ gửi thông báo cho{" "}
+                  {activePrompt.memberName} và ghi vào Nhật ký minh bạch.
+                </>
+              )}
+              {activePrompt.kind === "confirm_unpaid" && (
+                <>
+                  Xác nhận bạn đã nhận trực tiếp{" "}
+                  <strong className="text-teal-600 tabular-nums">
+                    {formatVND(activePrompt.split.amount)}
+                  </strong>{" "}
+                  từ{" "}
+                  <strong className="text-slate-900">
+                    {activePrompt.memberName}
+                  </strong>
+                  ? Hệ thống sẽ gửi thông báo hoàn tất cho{" "}
+                  {activePrompt.memberName}.
+                </>
+              )}
+              {activePrompt.kind === "delete_expense" && (
+                <>
+                  Bạn chắc chắn muốn xóa khoản{" "}
+                  <strong className="text-slate-900">{expense.title}</strong> (
+                  <strong className="text-slate-900 tabular-nums">
+                    {formatVND(expense.total_amount)}
+                  </strong>
+                  )? Khoản chi sẽ bị gỡ khỏi sổ phòng và lưu vết trong Nhật ký.
+                </>
+              )}
+            </p>
+
+            <div className="flex gap-2">
+              <button
+                type="button"
+                disabled={isPromptBusy}
+                onClick={() => setConfirmState(null)}
+                className="flex-1 rounded-2xl border border-slate-200 bg-white py-2.5 text-sm font-semibold text-slate-600 transition-all active:scale-[0.97] disabled:opacity-50"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={isPromptBusy}
+                onClick={() => void handleConfirmPrompt()}
+                className={`flex flex-1 items-center justify-center gap-1.5 rounded-2xl py-2.5 text-sm font-semibold text-white transition-all active:scale-[0.98] disabled:opacity-60 ${
+                  activePrompt.kind === "delete_expense"
+                    ? "bg-rose-600 shadow-md shadow-rose-500/25 hover:bg-rose-700"
+                    : activePrompt.kind === "confirm_unpaid"
+                      ? "bg-linear-to-r from-teal-600 to-emerald-600 shadow-md shadow-teal-600/25 ring-1 ring-inset ring-white/20 hover:from-teal-700 hover:to-emerald-700"
+                      : "bg-linear-to-r from-blue-600 to-indigo-600 shadow-md shadow-blue-600/25 ring-1 ring-inset ring-white/20 hover:from-blue-700 hover:to-indigo-700"
+                }`}
+              >
+                {isPromptBusy ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Đang xử lý...
+                  </>
+                ) : activePrompt.kind === "reset_confirmed" ? (
+                  "Xác nhận hoàn tác"
+                ) : activePrompt.kind === "confirm_unpaid" ? (
+                  <>
+                    <Check
+                      className="h-4 w-4 text-white"
+                      strokeWidth={2.5}
+                    />
+                    Xác nhận đã nhận
+                  </>
+                ) : (
+                  "Xác nhận xóa"
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

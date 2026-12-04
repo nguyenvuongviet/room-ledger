@@ -18,20 +18,22 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 ## 1. Tổng quan & Quy chuẩn kỹ thuật Next.js 16
 - **Sản phẩm:** PWA quản lý chi tiêu phòng trọ **"Sổ trọ"** (Mobile-First, khung tối đa `max-w-md mx-auto`, toàn bộ UI tiếng Việt).
-- **Stack:** Next.js 16 (`16.4.6`, App Router, Turbopack, `cacheComponents: true`), React 19 (kèm React Compiler / ESLint rules `react-hooks/set-state-in-effect`, `react-hooks/purity` & `preserve-manual-memoization`), TypeScript, Tailwind CSS v4, `@supabase/ssr`, `lucide-react`, `qrcode.react`, `web-push` (v4 named exports).
+- **Stack:** Next.js 16 (`16.4.6`, App Router, Turbopack, `cacheComponents: true`), React 19 (kèm React Compiler / ESLint rules `react-hooks/set-state-in-effect`, `react-hooks/purity`, `react-hooks/refs` & `preserve-manual-memoization`), TypeScript, Tailwind CSS v4, `@supabase/ssr`, `lucide-react`, `qrcode.react`, `web-push` (v4 named exports).
 - **Next.js 16 + `cacheComponents: true` Rules:**
   - Dùng `src/proxy.ts` (`export async function proxy(...)`) thay cho `middleware.ts`; matcher loại trừ `api/`, `sw.js`, `manifest.webmanifest`, static assets và bỏ qua prefetch requests.
   - Vì `next.config.ts` bật `cacheComponents: true` (không cho phép `export const dynamic = "force-dynamic"`), mọi Server Component đọc `cookies()` / Supabase đều gọi `await connection()` từ `next/server`, bọc trong `<Suspense>`, và đặt `export const instant = false;` (`src/app/page.tsx`, `src/app/room/[roomId]/layout.tsx`).
   - Route Handler động (`/api/keep-alive`, `/api/vietqr-image`, `/api/push/send`) đều gọi `await connection()` trong handler (không dùng `export const runtime` hay `export const dynamic`).
-  - **Không** gọi `new Date()` / `Date.now()` trong render / `useRef` initializer, đọc `window.localStorage`, hay gọi `setState` đồng bộ trong `useEffect` cho giá trị khởi tạo phụ thuộc client/SSR; dùng hook `useIsClient()` (`useSyncExternalStore`) hoặc reset state phân trang theo key dẫn xuất `{ resetKey, count }`.
+  - **Không** gọi `new Date()` / `Date.now()`, không đọc/ghi `ref.current` trong render hoặc trong callback gọi trực tiếp từ JSX render, không đọc `window.localStorage`, và không gọi `setState` đồng bộ trong `useEffect` (dùng `useIsClient()`, async function bên trong `useEffect`, hoặc state dẫn xuất `{ key, value }`).
   - Hỗ trợ cả `NEXT_PUBLIC_SUPABASE_ANON_KEY` và `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` trong `src/lib/supabase/{client,server}.ts`, `src/proxy.ts`, `src/app/api/keep-alive/route.ts`.
 
 ---
 
-## 2. Kiến trúc thư mục phân lớp (`src/`, `public/`, `vercel.json`)
+## 2. Kiến trúc thư mục phân lớp (`src/`, `public/`, `supabase/`, `vercel.json`)
 
 ```text
 vercel.json                             # Vercel Singapore (sin1) + cron /api/keep-alive (0 2 */5 * *)
+supabase/
+  └── schema.sql                        # Full PostgreSQL schema, RLS, RPCs (hard/soft delete, anti-spam 30/5m, cycle auto-rollover & 30d cleanup)
 public/
   ├── sw.js                             # Web Push listener + notificationclick (POST_MESSAGE PUSH_NAVIGATE)
   ├── icon-192.png, icon-512.png
@@ -48,20 +50,21 @@ src/
   │   ├── format.ts                     # formatVND, formatCompactVND, formatDotNumber, parseDigits, formatShortDateTime, normalizeVietnameseText, formatPaymentMethod
   │   ├── push-client.ts                # Service Worker registration, VAPID push subscribe/unsubscribe, tryAutoSubscribePush, triggerPushNotification
   │   ├── settlement.ts                 # Pure functions: splitAmountEqually, computeRoomBalances, computeSettleOverview, groupUnpaidSplitsByReceiver, groupReceivablesByDebtor, groupExpensesByMonth, computeMonthlyStats
-  │   ├── vietnam-time.ts               # Helpers múi giờ Việt Nam (UTC+7): getVietnamDateParts, getVietnamYearMonth, formatMonthLabelPadded, formatCycleStorageName, parseCycleYearMonth, compareYearMonth
+  │   ├── vietnam-time.ts               # Helpers múi giờ Việt Nam (UTC+7): getVietnamDateParts, getVietnamYearMonth, formatMonthLabelPadded, formatCycleStorageName, parseCycleYearMonth, compareYearMonth, getVietnamDateKey, formatVietnamTimeHHmm, formatVietnamDayHeader
   │   ├── vietqr.ts                     # sanitizeTransferText, CRC16, generateVietQRString, buildVietQrImageUrl, buildVietQrProxyUrl, buildBankDeepLink, buildMomoLink, buildZaloPayLink, rasterizeProxyImageToPngBlob, saveQRImageFromUrl
   │   └── supabase/
   │       ├── client.ts                 # Browser singleton client (persistSession + autoRefreshToken + cookie 1 năm)
   │       ├── server.ts                 # Server cookies() Supabase client
-  │       └── room-service.ts           # Tập trung query/RPC Supabase: ensureCurrentMonthCycle, fetchExpensesForCycle, fetchRoomSnapshot, fetchMyActiveRooms, createExpenseWithSplits, updateSplitPaymentStatus, softDeleteExpenseRecord, fetchExpenseAuditLogs, updateRoomName, updateMemberProfile, leaveRoomById, signOutAndRedirect
+  │       └── room-service.ts           # Tập trung query/RPC Supabase: ensureCurrentMonthCycle, fetchExpensesForCycle, fetchRoomSnapshot, fetchMyActiveRooms, createExpenseWithSplits, updateSplitPaymentStatus, softDeleteExpenseRecord (RPC soft_delete_expense), fetchExpenseAuditLogs, updateRoomName, updateMemberProfile, leaveRoomById, signOutAndRedirect
   ├── hooks/
   │   ├── index.ts
   │   ├── use-copy-feedback.ts          # Copy state feedback kèm dọn timer khi unmount
+  │   ├── use-expense-detail.ts         # Hook dùng chung cho ExpenseDetailModal: state selectedExpense, load & live-sync auditLogs, handleSplitAction, handleSoftDelete
   │   ├── use-is-client.ts              # SSR-safe client hydration hook (useSyncExternalStore)
   │   ├── use-push-notifications.ts     # Trạng thái quyền Web Push, iOS A2HS notice, bật/tắt & test push
   │   └── use-room-realtime.ts          # Channel 2 lớp room-sync-${roomId}, setAuth, reconnect, visibility sync, SW PUSH_NAVIGATE
   ├── app/
-  │   ├── globals.css                   # Safe-area backdrop (#dde8f8), .no-scrollbar & Fintech Liquid Glass classes (.glass-card, .glass-input, .glass-dock, .liquid-glass-pill, .liquid-glass-sheet)
+  │   ├── globals.css                   # Safe-area backdrop (#dde8f8), .no-scrollbar & Fintech Liquid Glass classes (.glass-card, .glass-input, .glass-dock [bg white/90 + blur 40px], .liquid-glass-pill, .liquid-glass-sheet)
   │   ├── layout.tsx, manifest.ts
   │   ├── page.tsx                      # Điều hướng sotro_last_room_id / activeRooms[0] / /onboarding
   │   ├── login/page.tsx                # Đăng nhập / Đăng ký (hard reload window.location.replace)
@@ -72,7 +75,7 @@ src/
   │   │   ├── push/send/route.ts        # Gửi Web Push qua web-push (validate input, dọn subscription 404/410)
   │   │   └── vietqr-image/route.ts     # Proxy ảnh VietQR CORS-safe + ?download=1
   │   └── room/[roomId]/
-  │       ├── layout.tsx                # Server fetch song song via room-service (gồm auto-rollover kỳ VN) + <RoomDataProvider key={`${roomId}:${user.id}`}>
+  │       ├── layout.tsx                # Server fetch song song via room-service (auto-rollover kỳ VN), render <RoomTopHeader /> phía trên {children} bên trong <RoomDataProvider key={`${roomId}:${user.id}`}>, pb-32 & <RoomBottomNav />
   │       ├── loading.tsx
   │       ├── page.tsx                  # -> RoomDashboard
   │       ├── settle/page.tsx           # -> SettleView
@@ -80,26 +83,27 @@ src/
   │       └── settings/page.tsx         # -> RoomSettingsView
   └── components/
       ├── ui/
-      │   └── month-picker.tsx          # Component MonthPicker 1 chạm (trigger button Tháng MM/YYYY + popover chọn năm & lưới 3x4 Thg 1..12, không cho nhập tay)
+      │   └── month-picker.tsx          # Component MonthPicker 1 chạm (trigger button Tháng MM/YYYY + popover chọn năm & lưới 3x4 Thg 1..12, active Ocean Blue, không cho nhập tay)
       ├── bank-picker.tsx               # Sheet tìm & chọn ngân hàng / Ví MoMo / Ví ZaloPay
-      ├── room-bottom-nav.tsx           # Liquid Glass dock 4 tab (Ocean-Indigo active pill)
-      ├── room-data-provider.tsx        # Context state + quản lý selectedCycleId / selectCycle / pastCyclesWithMyPending + optimistic updates + Web Push + useRoomRealtime
-      ├── room-switcher-sheet.tsx       # Sheet chuyển nhanh nhiều phòng
+      ├── room-bottom-nav.tsx           # Bottom dock nổi bật: scrim gradient đáy màn hình + pill kính mờ đặc (.glass-dock) + Ocean-Indigo active pill
+      ├── room-data-provider.tsx        # Context state + selectedCycleId / selectCycle / pastCyclesWithMyPending + optimistic updates + Web Push hoàn tác thanh toán + useRoomRealtime
+      ├── room-switcher-sheet.tsx       # Sheet chuyển nhanh nhiều phòng (z-50, Ocean Blue active card + nút "+ Tạo hoặc tham gia phòng mới" dẫn sang /onboarding)
+      ├── room-top-header.tsx           # Header dùng chung cho cả 4 tab trong layout.tsx: bộ chuyển phòng (FCB4FE ⌄ / số thành viên • Sổ trọ trực tuyến) + pill chuyển kỳ tháng (Tháng MM/YYYY ⌄, tự ẩn ở /settings), kèm RoomSwitcherSheet & CycleSwitcherSheet (z-50)
       ├── expense/
-      │   ├── expense-sheet.tsx         # Sheet ghi 1 hoặc nhiều khoản chi + cảnh báo khi đang xem kỳ cũ + "+ Thêm khoản nữa" + chip/nhãn nhóm từ categories.ts + Web Push gộp theo người nợ
-      │   └── expense-detail-modal.tsx  # Chi tiết khoản chi, split status, audit log & xóa mềm (chỉ cho xóa ở kỳ hiện tại đang mở)
+      │   ├── expense-sheet.tsx         # Sheet ghi 1 hoặc nhiều khoản chi + cảnh báo khi đang xem kỳ cũ (nút "Về ..." Ocean Blue) + "+ Thêm khoản nữa" + chip/nhãn nhóm từ categories.ts + Web Push gộp theo người nợ
+      │   └── expense-detail-modal.tsx  # Chi tiết khoản chi: nơi thao tác Trả ngay lẻ / Duyệt / Hoàn tác, phân quyền xóa (chỉ paid_by/admin & chưa ai thanh toán) + Nhật ký minh bạch
       ├── payment/
       │   ├── payment-sheet.tsx         # Hỗ trợ lẻ & gộp nhiều khoản (splits: PaySplitItem[]); 4 tab Ngân hàng / MoMo / ZaloPay / Tiền mặt
       │   ├── qr-info-card.tsx          # Toggle Xem/Ẩn QR + fallback QRCodeCanvas + copy từng dòng
       │   └── bank-app-grid.tsx         # Grid 12 app ngân hàng
       └── room/
-          ├── cycle-switcher-sheet.tsx  # Bottom Sheet danh sách tất cả settlement_cycles (mới nhất lên đầu, badge "Hiện tại", chấm cam kỳ cũ còn nợ chưa chốt)
-          ├── room-dashboard.tsx        # Sổ chợ: nút chuyển kỳ tháng ở header, banner khi xem kỳ cũ, balance banner, tìm kiếm & lọc nhanh 4 nhóm + phân trang "Xem thêm" (15 khoản/lượt)
-          ├── settle-view.tsx           # Chốt sổ 3 tab: nút chuyển kỳ tháng, nhắc nợ tồn kỳ trước, thu gọn >5 khoản/đối tác, tìm kiếm & phân trang "Đã xong" (15/lượt)
-          ├── category-detail-sheet.tsx # Liquid Glass Bottom Sheet chi tiết từng khoản thuộc nhóm chi tiêu (phân trang "Xem thêm" 15 khoản/lượt)
-          ├── stats-view.tsx            # Thống kê đồng bộ theo kỳ đang chọn: pill chuyển kỳ tháng, xu hướng 6 tháng, phân bổ nhóm chi tiêu & đóng góp thành viên
+          ├── cycle-switcher-sheet.tsx  # Bottom Sheet (z-50) danh sách tất cả settlement_cycles (mới nhất lên đầu, kỳ đang chọn Ocean Blue, badge "Hiện tại", chấm cam kỳ cũ còn nợ chưa chốt)
+          ├── room-dashboard.tsx        # Sổ chợ Personal-First Daily Ledger (pt-2 dưới RoomTopHeader, không có header riêng): tối đa 1 dải lối tắt kính trắng Trả gộp (Ocean Blue) / Duyệt ngay (Teal-Emerald), tìm/lọc 4 nhóm (active bg-blue-600), "Xóa bộ lọc" / "Về ..." (Ocean Blue) + Daily Accordion gom ngày VN (tự thu gọn từ ngày thứ 4, phân trang 15/lượt)
+          ├── settle-view.tsx           # Chốt sổ 3 tab (pt-2 dưới RoomTopHeader, không có header riêng, ?tab=pay | receive / collect | done): Cần trả & Chờ thu ("Xác nhận đã nhận" Teal-Emerald, thu gọn >5 khoản/đối tác, mở chi tiết khi bấm từng dòng); tab Đã xong đồng bộ Sổ chợ (tìm kiếm + dải chip lọc chiều Đã thu (+)/Đã trả (-) & 4 nhóm chi tiêu, sắp xếp confirmed_at||paid_at||spent_at DESC, phân trang 15/lượt trước khi gom theo ngày VN trong 1 thẻ kính Daily Accordion + dòng 2 hàng gọn mắt)
+          ├── category-detail-sheet.tsx # Liquid Glass Bottom Sheet chi tiết từng khoản thuộc nhóm chi tiêu (phân trang "Xem thêm" 15 khoản/lượt, chạm từng khoản mở ExpenseDetailModal qua onSelectExpense)
+          ├── stats-view.tsx            # Thống kê đồng bộ theo kỳ đang chọn (pt-2 dưới RoomTopHeader, không có header riêng): xu hướng 6 tháng, phân bổ nhóm chi tiêu, đóng góp thành viên & xem chi tiết từng khoản (ExpenseDetailModal + PaymentSheet) từ CategoryDetailSheet
           └── settings/
-              ├── room-settings-view.tsx
+              ├── room-settings-view.tsx # Cài đặt phòng (pt-2 dưới RoomTopHeader, tiêu đề gọn "Cài đặt phòng", không có pill tháng năm trên RoomTopHeader và đã gỡ thẻ chuyển phòng trùng lặp): mã mời, thành viên, hồ sơ nhận tiền, thông báo đẩy, "Rời phòng này" & "Đăng xuất"
               ├── room-invite-card.tsx  # Đổi tên phòng, mã mời & link mời
               ├── room-members-card.tsx
               ├── profile-settings-form.tsx # Form hồ sơ keyed theo dữ liệu member + chế độ tạm vắng + Ví MoMo/ZaloPay
@@ -110,57 +114,71 @@ src/
 ---
 
 ## 3. Hệ thống giao diện & Bảng màu Fintech Liquid Glass
-1. **Nút hành động chính:**
-   - **Obsidian / Midnight Slate CTA (Duyệt tất cả / Xác nhận đã nhận / Tháng đang chọn trong MonthPicker & CycleSwitcher):** `bg-slate-900 text-white hover:bg-slate-800 active:scale-[0.98] shadow-md shadow-slate-900/15 ring-1 ring-inset ring-white/15 transition-all`, kèm icon tick xanh ngọc sáng `text-emerald-400`. Thanh tóm tắt `"N người chờ duyệt"` dùng nền kem hổ phách đồng nhất `bg-amber-50/75 ring-1 ring-amber-200/70`.
-   - **Primary Ocean-Indigo CTA (Thanh toán / Thêm mới / Tab active):** `bg-linear-to-r from-blue-600 via-indigo-600 to-violet-600 text-white shadow-lg shadow-indigo-500/25 ring-1 ring-inset ring-white/25 hover:brightness-105 active:scale-[0.98] transition-all`.
-2. **Số tiền & Bảng màu Sky + Slate cho nhãn phụ (`tabular-nums`):**
+1. **Header dùng chung trên mọi tab (`src/components/room-top-header.tsx`, `src/app/room/[roomId]/layout.tsx`):**
+   - `RoomTopHeader` đặt trực tiếp bên trong `RoomDataProvider` ở `layout.tsx` với padding `px-4 pt-5 pb-2` (`relative z-40`): bên trái là nút chuyển phòng (`{room.name}` + badge số phòng + `⌄` + `{activeMemberCount} thành viên • Sổ trọ trực tuyến`), bên phải là pill chuyển kỳ tháng (`Tháng MM/YYYY` + chấm cam kỳ cũ còn tồn + `⌄`). Khi đang ở `/settings`, pill chuyển kỳ tháng (và `CycleSwitcherSheet`) được ẩn đi vì cài đặt áp dụng chung cho phòng.
+   - Bấm tên phòng mở `RoomSwitcherSheet` (`z-50`, đánh dấu phòng hiện tại và có nút `"+ Tạo hoặc tham gia phòng mới"` dẫn sang `/onboarding`); bấm pill tháng mở `CycleSwitcherSheet` (`z-50`).
+   - Ba tab `RoomDashboard`, `SettleView`, `StatsView` không có `<header>` tiêu đề phụ nào (chỉ giữ banner cảnh báo khi xem kỳ cũ/tháng trống nếu có) và dùng `pt-2`; riêng `RoomSettingsView` hiển thị tiêu đề gọn `"Cài đặt phòng"` ngay phía trên `RoomInviteCard` (đã loại bỏ thẻ `"Chuyển phòng / Tham gia phòng khác"` trùng lặp).
+2. **Bảng màu CTA đồng bộ Ocean Blue & Teal-Emerald (Không dùng nút đen `bg-slate-900` lạc tông):**
+   - **Ocean Blue / Indigo (`from-blue-600 to-indigo-600`):** dùng thống nhất cho hành động thanh toán & điều hướng/tiện ích: `"Trả gộp ngay →"`, `"Về {openCycleLabel}"`, `"Xem ngay"`, `"Xóa bộ lọc"`, `"Tạo hoặc tham gia phòng mới"`, nút `"Xác nhận hoàn tác"` trong `ExpenseDetailModal`, ô tháng đang chọn trong `MonthPicker`, thẻ kỳ đang chọn trong `CycleSwitcherSheet`, cùng gradient `from-blue-600 via-indigo-600 to-violet-600` cho các CTA chính (`+ Thêm chi tiêu`, `Thanh toán gộp`, Tab Segmented Control).
+   - **Teal-Emerald (`from-teal-600 to-emerald-600`):** dùng thống nhất cho hành động thu tiền & duyệt xác nhận: `"Duyệt ngay →"` ở Sổ chợ, `"Xác nhận đã nhận"` (duyệt gộp & duyệt trực tiếp trên `SettleView` và `ExpenseDetailModal`).
+   - **Chip lọc (`Sổ chợ` & tab `Đã xong` của `Chốt sổ`):**
+     + Dải cuộn ngang dùng `-mx-1 -my-1 px-1 py-1.5` kèm `ring-1 ring-inset` để không bị cắt lẹm viền/bóng khi cuộn ngang.
+     + Active: `bg-blue-600 text-white font-semibold shadow-sm shadow-blue-600/25 ring-1 ring-inset ring-blue-600`.
+     + Inactive: `bg-white/85 text-slate-600 hover:text-blue-600 hover:bg-white ring-1 ring-inset ring-slate-200/80`.
+   - **Thanh điều hướng dưới cùng (`src/components/room-bottom-nav.tsx`, `src/app/globals.css`):** container cố định `pointer-events-none fixed inset-x-0 bottom-0 z-40` có lớp scrim gradient `bg-linear-to-t from-[#eef4fc] via-[#eef4fc]/80 to-transparent pt-6 pb-[max(0.75rem,env(safe-area-inset-bottom))]`; bản thân thanh pill dùng `.glass-dock` (`rgba(255,255,255,0.9)`, `backdrop-blur(40px) saturate(150%)`, viền trắng + shadow tách khối), tab active dùng gradient xanh dương–indigo (`linear-gradient(135deg, rgba(37, 99, 235, 0.94) 0%, rgba(99, 102, 241, 0.9) 100%)`), tab inactive `text-slate-600 font-medium`, nội dung trang giữ `pb-32` (`layout.tsx`).
+3. **Thiết kế trang Sổ chợ (`src/components/room/room-dashboard.tsx`) — Personal-First Daily Accordion Ledger:**
+   - **Dải lối tắt hành động duy nhất đầu trang:** nằm ngay dưới thẻ Tổng chi/Số dư và phía trên thanh tìm kiếm/lọc; nền kính trắng mờ `bg-white/85 backdrop-blur-xl ring-1 ring-blue-500/15 shadow-[0_4px_20px_rgba(37,99,235,0.06)]`; hiển thị **tối đa 1 dải**: ưu tiên chấm `rose-500` + `"Bạn đang nợ ... (N khoản)"` (`text-rose-600` nổi bật số tiền) + nút `"Trả gộp ngay →"` (`/room/${room.id}/settle?tab=pay`) khi `myTotalUnpaid > 0`, hoặc chấm `amber-500` + `"Có N khoản chờ bạn xác nhận"` + nút `"Duyệt ngay →"` (`/room/${room.id}/settle?tab=collect`) khi `myPendingApproveCount > 0`.
+   - **Daily Accordion theo ngày VN (`Asia/Ho_Chi_Minh`) & Dòng 3 hàng gọn:**
+     + Lọc/tìm kiếm và phân trang 15 khoản/lượt (`PAGE_SIZE = 15`) chạy trên danh sách phẳng trước (`spent_at DESC`), sau đó gom theo `YYYY-MM-DD` VN (`getVietnamDateKey`, `formatVietnamDayHeader`).
+     + **Tiêu đề mỗi ngày là nút Thu gọn / Mở rộng (`collapsedDays`):** hiển thị `ChevronDown` (xoay `-rotate-90` khi thu gọn) + `dayLabel` (`"Hôm nay • DD/MM"`, `"Hôm qua • DD/MM"`, `"Thứ X, DD/MM"`) + pill `"N khoản"` + `"Tổng ...đ"`. Mặc định mở 3 ngày gần nhất và tự động thu gọn từ nhóm ngày thứ 4 (`dayIndex >= 3`), tự mở hết khi đang tìm kiếm từ khóa.
+     + Bên trong khối `.glass-card rounded-3xl overflow-hidden divide-y divide-slate-200/85`: bỏ ngày tháng lặp lại, mỗi khoản hiển thị 3 dòng gọn bên trái (Hàng 1 = Tên món + pill `Đã trả X/Y` / `✓ Đã xong` + `N chờ duyệt`; Hàng 2 = `"${payerName} trả • "` + pill `splitTag`; Hàng 3 = icon `Clock` + giờ ngắn `"HH:mm"` via `formatVietnamTimeHHmm`), không dùng vạch viền dọc mép trái.
+   - **Cột tiền bên phải theo góc nhìn cá nhân (Personal-First Impact Axis + `ChevronRight`):**
+     1. Bạn đang nợ (`!isPayer && unpaid`): `-formatVND(mySplit.amount)` (`text-rose-600`) / dòng phụ `Tổng ${formatVND(total_amount)}`.
+     2. Bạn đã báo chuyển (`!isPayer && claimed`): `-formatVND(mySplit.amount)` (`text-amber-600`) / dòng phụ `Chờ duyệt • ${formatVND(total_amount)}`.
+     3. Bạn ứng còn chờ thu (`isPayer && remainingToCollect > 0`): `+formatVND(remainingToCollect)` (`text-teal-600`) / dòng phụ `Ứng ${formatVND(total_amount)}`.
+     4. Đã xong / Không liên quan: `formatVND(total_amount)` (`text-slate-400`) / dòng phụ `Đã trả ...`, `Đã thu đủ`, hoặc `Không chia bạn`.
+4. **Thiết kế tab `"Đã xong"` trong Chốt sổ (`src/components/room/settle-view.tsx`):**
+   - **Bộ lọc kết hợp ngay dưới ô tìm kiếm `"Tìm giao dịch đã xong..."`:** dải chip cuộn ngang gồm `Tất cả`, `Đã thu (+)` (`in`), `Đã trả (-)` (`out`), vạch chia mảnh và 4 nhóm chi tiêu từ `EXPENSE_GROUPS` (`Đi chợ`, `Siêu thị`, `Điện nước`, `Khác` qua `classifyExpenseGroup`). Thay đổi từ khóa hoặc chip lọc tự reset phân trang về `DONE_PAGE_SIZE = 15`.
+   - **Daily Accordion gom theo ngày hoàn tất (`confirmed_at || paid_at || spent_at || created_at` DESC):** phân trang 15 giao dịch/lượt trước rồi mới gom theo ngày VN (`getVietnamDateKey`); tiêu đề ngày hiển thị `ChevronDown` + `dayLabel` + badge `"N giao dịch"` + tóm tắt nhanh thu/trả bên phải (`"Thu +Xk • Trả -Yk"`, `"Tổng thu +..."`, hoặc `"Tổng trả -..."`); mặc định mở 3 ngày gần nhất và thu gọn từ ngày thứ 4 (`dayIndex >= 3`), tự mở hết khi đang tìm kiếm.
+   - **Khối thẻ kính `.glass-card rounded-3xl overflow-hidden divide-y divide-slate-200/85` & dòng 2 hàng:**
+     + Hàng 1: Tên món + pill `"✓ Đã xong"` (`bg-emerald-500/10 text-emerald-700`).
+     + Hàng 2: `"Nhận từ ..."` / `"Đã trả ..."` + `•` + phương thức + `•` + giờ ngắn `"HH:mm"` (`formatVietnamTimeHHmm`), bỏ dòng ngày lặp lại.
+     + Bên phải: `+amount` (`text-teal-600`) hoặc `-amount` (`text-slate-700`) + `ChevronRight`, chạm vào mở `ExpenseDetailModal`.
+5. **Số tiền, Căn thẳng cột & Bảng màu Sky + Slate:**
    - Tiền dương / sắp thu (`+`): `text-teal-600 font-bold tabular-nums`; tiền nợ / cần trả: `text-rose-600 font-bold tabular-nums`; tổng khoản chi: `text-slate-900 font-bold tabular-nums`.
-   - Tên người dùng hiện tại (`(Bạn)`): `text-sky-600 font-semibold`; tiến độ chưa đủ (`Đã trả 1/4`): `bg-sky-500/10 text-sky-700 ring-1 ring-sky-500/20`; hoàn tất (`Đã xong`): `bg-emerald-500/10 text-emerald-700 ring-1 ring-emerald-500/20`.
-   - Nhãn chia thành viên (`Chia đều N người`): `bg-slate-100/90 text-slate-600 ring-1 ring-slate-200/80`; nhãn đếm số khoản (`N khoản`): `bg-slate-900/6 text-slate-700 ring-1 ring-slate-900/10`.
-   - `claimed`: `bg-amber-500/12 text-amber-700 ring-1 ring-amber-500/20` kèm chấm tròn cam `h-1.5 w-1.5 rounded-full bg-amber-500`; `unpaid`: `bg-slate-500/10 text-slate-600 ring-1 ring-slate-400/20`.
-3. **Tinted Glass Icon Buttons & Căn giữa số tiền theo chiều dọc:**
-   - Tại tab `Chờ thu` (`settle-view.tsx`): đầu thẻ đối tác và từng dòng khoản chi dùng `flex items-center justify-between gap-3`; bên trái chỉ chứa tiêu đề + pill phương thức, bên phải đặt số tiền `+...đ` căn giữa thẳng trục ngang cạnh 2 nút icon tròn `h-9 w-9` (`Check` emerald cho `confirm`, `RotateCcw` rose cho `reset` trên `claimed`).
-   - Tại thẻ chi tiêu (`room-dashboard.tsx`): phần đầu thẻ dùng `items-center` để tổng tiền cân đối dọc với khối thông tin bên trái; phía dưới luôn chỉ render **1 thanh thao tác gọn** (`claimedSplits.length === 1` → 1 dòng + 2 icon `h-8 w-8`; `claimedSplits.length >= 2` → 1 thanh tóm tắt `bg-amber-50/75` + nút pill Obsidian `"Duyệt tất cả"`, chạm để mở/thu gọn từng người).
+   - Trong `ExpenseDetailModal`: mỗi dòng thành viên giữ cột bên phải cố định chiều rộng cho slot thao tác (`w-17 flex items-center justify-end gap-1.5`) giúp toàn bộ số tiền thẳng tắp theo 1 trục dọc.
+   - Tên người dùng hiện tại (`(Bạn)`): `text-sky-600 font-semibold`; nhãn phụ dùng hệ Sky/Slate (`bg-sky-500/10 text-sky-700`, `bg-slate-100/90 text-slate-600`, `bg-slate-900/6 text-slate-700`).
 
 ---
 
 ## 4. Cơ chế cốt lõi BẤT KHẢ XÂM PHẠM
-1. **Realtime 2 lớp (`src/hooks/use-room-realtime.ts`):**
-   - Trước khi subscribe luôn gọi `await supabase.auth.getSession()` và `await supabase.realtime.setAuth(session.access_token)`; đồng thời đồng bộ lại trong `onAuthStateChange` và khi app quay lại foreground (`visibilitychange`/`focus`/`online`).
-   - Channel thống nhất `room-sync-${roomId}` (`{ config: { broadcast: { self: false } } }`): Lớp 1 `broadcast` event `room_sync` (<50ms) + Lớp 2 `postgres_changes` cho `expenses`, `expense_splits` (**không** gắn filter `room_id=eq...`), `room_members`, `rooms` (`UPDATE`).
-2. **Tự động chuyển tháng theo giờ Việt Nam (`UTC+7`) & Chuyển kỳ xem lại (`src/lib/vietnam-time.ts`, `supabase/schema.sql`, `src/lib/supabase/room-service.ts`, `src/components/room-data-provider.tsx`, `src/components/room/cycle-switcher-sheet.tsx`):**
-   - Hàm RPC nguyên tử `ensure_current_month_cycle(p_room_id UUID)` khóa hàng `rooms FOR UPDATE` (tránh 2 người tạo trùng kỳ khi bước sang tháng mới) và so sánh theo `timezone('Asia/Ho_Chi_Minh', now())`: chỉ đóng kỳ `open` cũ và mở kỳ `Tháng M/YYYY` mới khi tháng thực tế **lớn hơn** tháng của kỳ đang mở (không bao giờ lùi kỳ nếu người dùng tạo phòng cho tháng tương lai).
-   - `update_split_payment_status` cho phép `claim` / `confirm` / `reset` các khoản thuộc kỳ cũ đã `closed`.
-   - `RoomDataProvider` giữ `selectedCycleId` đồng bộ cả 3 trang (**Sổ chợ**, **Chốt sổ**, **Thống kê**); tải chi tiêu/splits theo đúng `cycle_id` đang chọn, đồng thời giữ `cyclePendingSummaries` & `monthlyTotalsByKey` để hiển thị chấm cam ở `CycleSwitcherSheet`, nhắc nợ cũ ở đầu `SettleView` (`pastCyclesWithMyPending`), và biểu đồ 6 tháng ở `StatsView`.
-   - Khi đang xem kỳ cũ (`isViewingPastCycle`): `ExpenseSheet` thông báo rõ khoản mới sẽ lưu vào kỳ hiện tại (kèm nút chuyển nhanh & tự chuyển về kỳ hiện tại sau khi lưu), còn `ExpenseDetailModal` ẩn nút xóa để tránh vi phạm RLS `expenses UPDATE (open cycle)`.
-3. **Component `MonthPicker` 1 chạm (`src/components/ui/month-picker.tsx`):**
-   - Nút button full-width không cho gõ tay, hiển thị `Tháng MM/YYYY`; chạm để mở popover chọn năm `< YYYY >` + lưới 3x4 `Thg 1..12` (highlight Obsidian cho tháng chọn, viền Sky cho tháng VN hiện tại), tự lật hướng lên trên nếu sát đáy màn hình, đóng khi chọn / bấm ra ngoài / nhấn `Esc`.
+1. **Bảo mật, Chống spam & Xóa cứng/Xóa mềm (`supabase/schema.sql`, `src/lib/supabase/room-service.ts`, `src/hooks/use-expense-detail.ts`, `src/components/expense/expense-detail-modal.tsx`):**
+   - **RPC `create_expense_with_splits`:** chống spam tối đa **30 khoản / 5 phút** mỗi phòng (`created_at > now() - interval '5 minutes'`).
+   - **RPC `update_split_payment_status`:** cấm thao tác split của `paid_by`; chỉ `paid_by` mới được hoàn tác `'confirmed'` → `'unpaid'` và ghi `'update'` (`type: 'split_reset'`) vào `expense_audit_logs`; khi đó `RoomDataProvider` gửi Web Push `"${display_name} đã hoàn tác thanh toán"` về `/room/${roomId}/settle?tab=pay`.
+   - **RPC `soft_delete_expense(p_expense_id UUID)`:** chỉ `paid_by` hoặc `admin` phòng được xóa trong kỳ `'open'` và chặn nếu có thành viên khác đang `'claimed'` hoặc `'confirmed'`; **tự động xóa cứng** (`DELETE FROM public.expenses`) nếu khoản chi mới tạo trong vòng 10 phút (`created_at > now() - interval '10 minutes'`, cascade splits & audit logs), hoặc **xóa mềm** (`deleted_at = now()`) kèm ghi `'delete'` vào `expense_audit_logs` nếu đã tạo quá 10 phút.
+   - **UI `ExpenseDetailModal`:** dùng chung qua `useExpenseDetail` tại `RoomDashboard`, `SettleView` và `StatsView` (`CategoryDetailSheet`); ẩn nút xóa với thành viên thường; disabled nút xóa kèm danh sách người đã trả nếu bị chặn; bắt buộc hộp thoại xác nhận trước khi hoàn tác `confirmed`, duyệt trực tiếp `unpaid`, hoặc xóa khoản chi; đóng `ExpenseDetailModal` ngay khi chuyển sang `PaymentSheet` (ở `StatsView`, tạm ẩn `CategoryDetailSheet` khi mở `ExpenseDetailModal`/`PaymentSheet` để tránh chồng backdrop mờ và tự khôi phục khi đóng).
+2. **Realtime 2 lớp (`src/hooks/use-room-realtime.ts`):**
+   - Luôn gọi `getSession()` + `setAuth(session.access_token)` trước khi subscribe `room-sync-${roomId}` (`broadcast` `room_sync` + `postgres_changes` trên `expenses`, `expense_splits` không gắn filter `room_id=eq...`, `room_members`, `rooms`).
+3. **Tự động chuyển tháng VN (`UTC+7`), Dọn rác 30 ngày & Chuyển kỳ xem lại (`src/lib/vietnam-time.ts`, `ensure_current_month_cycle`, `CycleSwitcherSheet`):**
+   - `ensure_current_month_cycle(p_room_id UUID)` khóa hàng `rooms FOR UPDATE`, chỉ tự đóng kỳ `open` cũ và mở kỳ mới khi tháng VN thực tế lớn hơn kỳ đang mở (không lùi kỳ tương lai), đồng thời tự động xóa vĩnh viễn các khoản đã xóa mềm quá 30 ngày của phòng (`deleted_at IS NOT NULL AND deleted_at < now() - interval '30 days'`); `update_split_payment_status` vẫn hoạt động trên kỳ cũ `closed`.
+   - `RoomDataProvider` giữ `selectedCycleId` đồng bộ cả 3 trang; `MonthPicker` (`src/components/ui/month-picker.tsx`) dùng nút chọn 1 chạm không cho nhập tay.
 4. **Phân trang hiển thị & Lọc/Tìm nhanh (`room-dashboard.tsx`, `settle-view.tsx`, `category-detail-sheet.tsx`):**
-   - Mọi số dư, tổng chi, thanh toán gộp và thống kê vẫn tính trên **100%** dữ liệu của kỳ đang chọn; phân trang chỉ giới hạn số DOM render để giữ mượt khi 100+ khoản:
-     + **Sổ chợ:** Hiện thanh tìm tên món/người trả + 5 chip lọc (`Tất cả`, `Đi chợ`, `Siêu thị`, `Điện nước`, `Khác`) khi có `>= 6` khoản; phân trang 15 khoản/lượt (`"Xem thêm (còn X khoản)"`).
-     + **Chốt sổ:** Tab `Cần trả` & `Chờ thu` giữ tổng gộp 100% ở đầu thẻ đối tác và chỉ hiển thị 5 khoản lẻ đầu mỗi thẻ (`"Xem thêm X khoản nữa"` / `"Thu gọn"`); tab `Đã xong` hiện ô tìm nhanh khi `> 10` mục và phân trang 15 mục/lượt.
-     + **Chi tiết nhóm ở Thống kê:** `CategoryDetailSheet` phân trang 15 khoản/lượt.
+   - **Sổ chợ:** tìm kiếm + 5 chip lọc (`>= 6` khoản) & phân trang 15/lượt (gom theo ngày VN & thu gọn/mở rộng sau phân trang).
+   - **Chốt sổ:** ở `Cần trả` & `Chờ thu` mặc định render tối đa 5 khoản đầu mỗi thẻ đối tác (`GroupOverflowFooter`: `"Xem thêm X khoản nữa"` tăng +15/lượt & `"Thu gọn"`) trong khi tổng tiền và chọn gộp luôn tính trên **100%** toàn bộ khoản; chạm vào từng dòng ở cả 3 tab mở ngay `ExpenseDetailModal` (checkbox và nút `Trả lẻ`/`Check`/`RotateCcw` tách `stopPropagation`); tab `Đã xong` có tìm kiếm + dải chip lọc chiều thu/chi & nhóm chi tiêu, phân trang 15/lượt (`"Xem thêm (còn X giao dịch)"`) trước khi gom theo ngày VN & Daily Accordion (hỗ trợ `?tab=receive` và `?tab=collect`).
+   - **Chi tiết nhóm ở Thống kê:** `CategoryDetailSheet` phân trang 15/lượt, chạm vào từng khoản mở ngay `ExpenseDetailModal` (cùng khả năng `PaymentSheet` khi cần trả).
 5. **Cô lập phiên đăng nhập & Cache:**
-   - `<RoomDataProvider key={`${roomId}:${user.id}`} currentUserId={user.id}>` + `onAuthStateChange` kiểm tra lệch `user.id` → reload.
-   - Đăng nhập / Đăng ký / Đăng xuất luôn dùng `window.location.replace(...)`; khi Đăng xuất gọi `clearLastRoomCookie()`, `removeAllChannels()`, `signOut()`.
-   - `src/proxy.ts` sao chép `supabaseResponse.cookies` sang mọi `NextResponse.redirect(...)`, bỏ qua fallback `getSession()` với lỗi token chết (`400/401/403`, `refresh_token_not_found`), và hết hạn toàn bộ cookie `sb-*` (`Max-Age=0`) khi phiên không hợp lệ.
+   - `<RoomDataProvider key={`${roomId}:${user.id}`}>`, hard navigation (`window.location.replace`) khi login/logout, `src/proxy.ts` copy cookies khi redirect và dọn cookie `sb-*` khi token chết.
 6. **Phân loại nhóm chi tiêu, VietQR/MoMo/ZaloPay, Thanh toán gộp & Web Push:**
-   - `src/lib/categories.ts` là Single Source of Truth (4 nhóm `food`, `supplies`, `utilities`, `other`); `ExpenseSheet` hỗ trợ nhập nhiều khoản cùng lúc và gộp 1 Web Push theo từng người nợ.
-   - **MoMo BIN `971025`** (`momo://`) & **ZaloPay BIN `971101`** (`zalopay://`) hỗ trợ ảnh VietQR + `QRCodeCanvas` fallback; DB lưu `payment_method = 'bank'` cho `zalopay`.
-   - `update_split_payment_status` cho phép `paid_by` gọi `'confirm'` trực tiếp trên cả `'unpaid'` lẫn `'claimed'`; `optimisticBatchUpdateSplitStatus` gửi 1 Push gộp theo `member_id`.
+   - `src/lib/categories.ts`, MoMo BIN `971025`, ZaloPay BIN `971101`, nhập nhiều món & duyệt/trả gộp 1 Push theo người.
 7. **Hạ tầng Vercel & Safe-Area iOS:**
-   - `vercel.json` đặt `regions: ["sin1"]` + cron `GET /api/keep-alive` (`0 2 */5 * *`).
-   - `globals.css` giữ `.app-backdrop` fixed `inset: 0; height: 100dvh; z-index: -1` và `viewportFit: "cover"` trong `src/app/layout.tsx`.
+   - `vercel.json` (`sin1`, cron `/api/keep-alive`), `.app-backdrop` fixed full-viewport, `viewportFit: "cover"`.
 
 ---
 
 ## 5. Hướng dẫn mở rộng tính năng mới theo kiến trúc chuẩn
 - **Thêm trường dữ liệu / nhóm chi tiêu mới:**
-  1. Cập nhật interface/type trong `src/types/room.ts` (re-export tự động qua `src/types/index.ts`) và bổ sung nhóm/từ khóa trong `src/lib/categories.ts`.
-  2. Thêm/cập nhật query hoặc RPC trong `src/lib/supabase/room-service.ts` (giữ Server Component `layout.tsx` và `RoomDataProvider` gọi chung 1 nguồn service).
-- **Thêm nghiệp vụ tính toán (VD: bộ lọc kỳ, thống kê, quy tắc chia):**
-  - Viết pure function trong `src/lib/settlement.ts`, `src/lib/vietnam-time.ts`, `src/lib/categories.ts` hoặc `src/lib/format.ts` (không phụ thuộc React/DOM), sau đó gọi qua `useMemo` trong component.
-- **Thêm UI / modal / tab mới:**
-  - Đặt component tái sử dụng chung trong `src/components/ui/`, còn component theo nghiệp vụ đặt trong `src/components/expense/`, `src/components/payment/`, `src/components/room/`, `src/components/room/settings/`.
-  - Nếu cần timer, clipboard, subscription, hoặc đọc giá trị client-only (`Date`, `localStorage`), dùng/tạo hook trong `src/hooks/` và dọn tài nguyên ở cleanup `useEffect`; tránh `setState` đồng bộ trong `useEffect` hoặc gọi hàm impure (`Date.now()`) trong render để giữ `npm run lint` sạch 0 error.
-- **Sau khi hoàn tất thay đổi:** Chạy `npx next typegen && npx tsc --noEmit && npm run lint && npm run build`, đảm bảo mọi kiểm tra pass với exit code 0 rồi cập nhật lại `AGENTS.md`.
+  1. Cập nhật type trong `src/types/room.ts` (`src/types/index.ts`) & `src/lib/categories.ts`.
+  2. Cập nhật RPC/query trong `supabase/schema.sql` và `src/lib/supabase/room-service.ts`.
+- **Thêm nghiệp vụ tính toán:** viết pure function trong `src/lib/{settlement,vietnam-time,categories,format}.ts`, gọi qua `useMemo`.
+- **Thêm UI / modal / tab mới:** đặt trong `src/components/{ui,expense,payment,room,room/settings}/`, dùng hooks trong `src/hooks/` cho client-only values & cleanup; giữ `npm run lint` sạch 0 error (tránh `ref.current` trong render/JSX callback hoặc `setState` đồng bộ trong `useEffect`).
+- **Sau khi hoàn tất thay đổi:** Chạy `npx next typegen && npx tsc --noEmit && npm run lint && npm run build`, đảm bảo exit code 0 rồi cập nhật lại `AGENTS.md`.

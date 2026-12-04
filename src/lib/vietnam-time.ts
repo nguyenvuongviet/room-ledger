@@ -96,3 +96,72 @@ export function parseCycleYearMonth(
 
   return getVietnamYearMonth();
 }
+
+const VN_WEEKDAYS = [
+  "Chủ nhật",
+  "Thứ 2",
+  "Thứ 3",
+  "Thứ 4",
+  "Thứ 5",
+  "Thứ 6",
+  "Thứ 7",
+] as const;
+
+/**
+ * Returns `YYYY-MM-DD` date key in Vietnam timezone (Asia/Ho_Chi_Minh, UTC+7).
+ */
+export function getVietnamDateKey(isoString: string): string {
+  const d = new Date(isoString);
+  const { year, month, day } = Number.isNaN(d.getTime())
+    ? getVietnamDateParts()
+    : getVietnamDateParts(d);
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+/**
+ * Returns `HH:mm` in Vietnam timezone (UTC+7).
+ */
+export function formatVietnamTimeHHmm(isoString: string): string {
+  const d = new Date(isoString);
+  if (Number.isNaN(d.getTime())) return "";
+  const shifted = new Date(d.getTime() + VN_OFFSET_MS);
+  const hh = String(shifted.getUTCHours()).padStart(2, "0");
+  const mm = String(shifted.getUTCMinutes()).padStart(2, "0");
+  return `${hh}:${mm}`;
+}
+
+/**
+ * Formats natural Vietnamese day group label relative to `todayParts` (UTC+7):
+ * `Hôm nay • DD/MM`, `Hôm qua • DD/MM`, or `Thứ X, DD/MM`.
+ */
+export function formatVietnamDayHeader(
+  dateKey: string,
+  todayParts: VietnamDateParts | null,
+): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateKey);
+  if (!match) return dateKey;
+
+  const year = Number.parseInt(match[1], 10);
+  const month = Number.parseInt(match[2], 10);
+  const day = Number.parseInt(match[3], 10);
+  const ddmm = `${String(day).padStart(2, "0")}/${String(month).padStart(2, "0")}`;
+
+  if (todayParts) {
+    const todayKey = `${todayParts.year}-${String(todayParts.month).padStart(2, "0")}-${String(todayParts.day).padStart(2, "0")}`;
+    if (dateKey === todayKey) {
+      return `Hôm nay • ${ddmm}`;
+    }
+
+    const yestDate = new Date(
+      Date.UTC(todayParts.year, todayParts.month - 1, todayParts.day - 1),
+    );
+    const yestKey = `${yestDate.getUTCFullYear()}-${String(yestDate.getUTCMonth() + 1).padStart(2, "0")}-${String(yestDate.getUTCDate()).padStart(2, "0")}`;
+    if (dateKey === yestKey) {
+      return `Hôm qua • ${ddmm}`;
+    }
+  }
+
+  const weekdayIdx = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+  const weekdayLabel = VN_WEEKDAYS[weekdayIdx] ?? "Ngày";
+  return `${weekdayLabel}, ${ddmm}`;
+}

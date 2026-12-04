@@ -5,6 +5,7 @@ import { formatShortDateTime, formatVND } from "@/lib/format";
 import type { ExpenseGroupId, ExpenseItem, RoomMember } from "@/types";
 import {
   CheckCircle2,
+  ChevronRight,
   Clock,
   Package,
   ShoppingBag,
@@ -36,6 +37,7 @@ interface CategoryDetailSheetProps {
   currentMemberId: string;
   monthLabel: string;
   onClose: () => void;
+  onSelectExpense?: (expense: ExpenseItem) => void;
 }
 
 export function CategoryDetailSheet({
@@ -45,6 +47,7 @@ export function CategoryDetailSheet({
   currentMemberId,
   monthLabel,
   onClose,
+  onSelectExpense,
 }: CategoryDetailSheetProps) {
   const [paginationState, setPaginationState] = useState<{
     resetKey: string;
@@ -141,7 +144,23 @@ export function CategoryDetailSheet({
               return (
                 <div
                   key={exp.id}
-                  className="rounded-2xl border border-slate-200/70 bg-white/85 p-3.5 shadow-2xs"
+                  role={onSelectExpense ? "button" : undefined}
+                  tabIndex={onSelectExpense ? 0 : undefined}
+                  onClick={() => onSelectExpense?.(exp)}
+                  onKeyDown={(e) => {
+                    if (
+                      onSelectExpense &&
+                      (e.key === "Enter" || e.key === " ")
+                    ) {
+                      e.preventDefault();
+                      onSelectExpense(exp);
+                    }
+                  }}
+                  className={`rounded-2xl border border-slate-200/70 bg-white/85 p-3.5 shadow-2xs transition-all ${
+                    onSelectExpense
+                      ? "cursor-pointer hover:bg-white active:scale-[0.99]"
+                      : ""
+                  }`}
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0 flex-1">
@@ -190,9 +209,14 @@ export function CategoryDetailSheet({
                       </p>
                     </div>
 
-                    <p className="shrink-0 text-sm font-bold text-slate-900 tabular-nums">
-                      {formatVND(exp.total_amount)}
-                    </p>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <p className="text-sm font-bold text-slate-900 tabular-nums">
+                        {formatVND(exp.total_amount)}
+                      </p>
+                      {onSelectExpense && (
+                        <ChevronRight className="h-4 w-4 text-slate-300" />
+                      )}
+                    </div>
                   </div>
                 </div>
               );

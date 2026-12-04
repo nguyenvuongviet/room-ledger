@@ -483,11 +483,16 @@ export function RoomDataProvider({
             action === "reset" &&
             matchedSplit.member_id !== currentMember.id
           ) {
+            const wasConfirmed = matchedSplit.status === "confirmed";
             triggerPushNotification({
               roomId: room.id,
               targetMemberIds: [matchedSplit.member_id],
-              title: `${currentMember.display_name} báo chưa nhận được tiền`,
-              body: `${matchedExpense.title} • ${formatVND(matchedSplit.amount)} — vui lòng kiểm tra lại giao dịch`,
+              title: wasConfirmed
+                ? `${currentMember.display_name} đã hoàn tác thanh toán`
+                : `${currentMember.display_name} báo chưa nhận được tiền`,
+              body: wasConfirmed
+                ? `${matchedExpense.title} • ${formatVND(matchedSplit.amount)} đã chuyển lại về Chưa trả`
+                : `${matchedExpense.title} • ${formatVND(matchedSplit.amount)} — vui lòng kiểm tra lại giao dịch`,
               url: `/room/${room.id}/settle?tab=pay`,
               tag: `split-reset-${splitId}`,
             });

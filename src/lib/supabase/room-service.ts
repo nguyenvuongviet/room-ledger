@@ -359,10 +359,9 @@ export async function softDeleteExpenseRecord(
   supabase: SupabaseClient,
   expenseId: string,
 ): Promise<{ error: string | null }> {
-  const { error } = await supabase
-    .from("expenses")
-    .update({ deleted_at: new Date().toISOString() })
-    .eq("id", expenseId);
+  const { error } = await supabase.rpc("soft_delete_expense", {
+    p_expense_id: expenseId,
+  });
   return {
     error: error ? error.message || "Không thể xóa khoản chi này." : null,
   };

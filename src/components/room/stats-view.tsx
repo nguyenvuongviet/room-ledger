@@ -1,12 +1,13 @@
 "use client";
 
+import { ExpenseDetailModal } from "@/components/expense/expense-detail-modal";
+import { PaymentSheet } from "@/components/payment/payment-sheet";
 import { useRoomData } from "@/components/room-data-provider";
 import {
   CategoryDetailSheet,
   ExpenseGroupIcon,
 } from "@/components/room/category-detail-sheet";
-import { CycleSwitcherSheet } from "@/components/room/cycle-switcher-sheet";
-import { useIsClient } from "@/hooks";
+import { useExpenseDetail, useIsClient } from "@/hooks";
 import { classifyExpenseGroup } from "@/lib/categories";
 import { formatCompactVND, formatVND } from "@/lib/format";
 import {
@@ -20,12 +21,15 @@ import {
   isSameYearMonth,
   parseCycleYearMonth,
 } from "@/lib/vietnam-time";
-import type { ExpenseGroupId, YearMonth } from "@/types";
+import type {
+  ExpenseGroupId,
+  PaySplitItem,
+  RoomMember,
+  YearMonth,
+} from "@/types";
 import {
   Calendar,
-  ChevronDown,
   ChevronRight,
-  Loader2,
   Plus,
   TrendingDown,
   TrendingUp,
@@ -45,20 +49,31 @@ export function StatsView() {
     selectedCycleId,
     selectedCycle,
     isViewingPastCycle,
-    cyclePendingSummaries,
     monthlyTotalsByKey,
-    loadingCycle,
     selectCycle,
     expenses,
+    optimisticUpdateSplitStatus,
+    optimisticDeleteExpense,
   } = useRoomData();
 
-  const [cycleSwitcherOpen, setCycleSwitcherOpen] = useState(false);
   const [localEmptyState, setLocalEmptyState] = useState<{
     cycleId: string;
     ym: YearMonth;
   } | null>(null);
   const [selectedGroupId, setSelectedGroupId] =
     useState<ExpenseGroupId | null>(null);
+  const [payContext, setPayContext] = useState<{
+    splits: PaySplitItem[];
+    toMember: RoomMember | undefined;
+  } | null>(null);
+
+  const memberMap = useMemo(() => {
+    const map = new Map<string, RoomMember>();
+    for (const m of members) {
+      map.set(m.id, m);
+    }
+    return map;
+  }, [members]);
 
   const vnNow = useMemo(
     () =>
@@ -86,6 +101,23 @@ export function StatsView() {
     () => (localEmptyYM ? [] : expenses),
     [localEmptyYM, expenses],
   );
+
+  const {
+    activeSelectedExpense,
+    auditLogs,
+    loadingLogs,
+    deletingId,
+    deleteError,
+    busySplitAction,
+    openExpenseDetail,
+    closeExpenseDetail,
+    handleSoftDelete,
+    handleSplitAction,
+  } = useExpenseDetail({
+    expenses: activeExpenses,
+    optimisticUpdateSplitStatus,
+    optimisticDeleteExpense,
+  });
 
   const prevYM = useMemo(() => shiftMonth(activeYM, -1), [activeYM]);
   const prevRoomSpendOverride = monthlyTotalsByKey[getMonthKey(prevYM)] ?? 0;
@@ -161,16 +193,6 @@ export function StatsView() {
     activeExpenses,
   ]);
 
-  const hasPastPendingDot = useMemo(
-    () =>
-      Object.entries(cyclePendingSummaries).some(
-        ([cycleId, summary]) =>
-          (!openCycle || cycleId !== openCycle.id) &&
-          summary.roomPendingCount > 0,
-      ),
-    [cyclePendingSummaries, openCycle],
-  );
-
   async function handleSelectMonthBar(ym: YearMonth) {
     const targetKey = getMonthKey(ym);
     const matchingCycle = cycleByMonthKey.get(targetKey);
@@ -199,43 +221,21 @@ export function StatsView() {
   }, [activeExpenses, selectedGroupId]);
 
   return (
-    <div className="space-y-4 px-4 pt-5 pb-4">
-      {/* Header & Month Switcher */}
-      <header className="flex items-center justify-between gap-2">
-        <div>
-          <h1 className="text-lg font-bold tracking-tight text-slate-900">
-            Thống kê chi tiêu
-          </h1>
-          <p className="text-xs text-slate-500">{room.name}</p>
+    <div className="space-y-3.5 px-4 pt-2 pb-4">
+      {localEmptyYM && (
+        <div className="flex items-center justify-between gap-2 rounded-2xl border border-amber-200/80 bg-amber-50/80 px-3.5 py-2 text-xs text-amber-900">
+          <span className="min-w-0 truncate font-medium">
+            Đang xem tháng trống <strong>{activeMonthLabel}</strong>
+          </span>
+          <button
+            type="button"
+            onClick={() => setLocalEmptyState(null)}
+            className="shrink-0 rounded-xl bg-linear-to-r from-blue-600 to-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm shadow-blue-600/20 ring-1 ring-inset ring-white/20 transition-all hover:from-blue-700 hover:to-indigo-700 active:scale-[0.97]"
+          >
+            Về {formatMonthLabelPadded(selectedCycleYM)}
+          </button>
         </div>
-
-        <button
-          type="button"
-          onClick={() => {
-            setLocalEmptyState(null);
-            setCycleSwitcherOpen(true);
-          }}
-          className={`liquid-glass-pill inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition-all duration-200 hover:bg-white active:scale-[0.97] ${
-            isViewingPastCycle || localEmptyYM
-              ? "bg-amber-50/90 text-amber-800 ring-1 ring-amber-200/80"
-              : "text-sky-600"
-          }`}
-        >
-          {loadingCycle ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          ) : (
-            <Calendar className="h-3.5 w-3.5" />
-          )}
-          <span className="tabular-nums">{activeMonthLabel}</span>
-          {hasPastPendingDot && (
-            <span
-              className="h-1.5 w-1.5 rounded-full bg-amber-500"
-              title="Có kỳ cũ chưa chốt hết"
-            />
-          )}
-          <ChevronDown className="h-3.5 w-3.5 opacity-70" />
-        </button>
-      </header>
+      )}
 
       {/* 6-Month Interactive Trend Bar Chart */}
       <section className="glass-card p-4">
@@ -500,17 +500,49 @@ export function StatsView() {
       )}
 
       <CategoryDetailSheet
-        group={selectedGroupStat}
+        group={
+          activeSelectedExpense || payContext ? null : selectedGroupStat
+        }
         expenses={selectedGroupExpenses}
         members={members}
         currentMemberId={currentMember.id}
         monthLabel={activeMonthLabel}
         onClose={() => setSelectedGroupId(null)}
+        onSelectExpense={openExpenseDetail}
       />
 
-      <CycleSwitcherSheet
-        open={cycleSwitcherOpen}
-        onClose={() => setCycleSwitcherOpen(false)}
+      <ExpenseDetailModal
+        expense={activeSelectedExpense}
+        memberMap={memberMap}
+        currentMemberId={currentMember.id}
+        isRoomAdmin={
+          currentMember.role === "admin" || currentMember.role === "owner"
+        }
+        auditLogs={auditLogs}
+        loadingLogs={loadingLogs}
+        actionSplitId={busySplitAction?.splitId ?? null}
+        deletingId={deletingId}
+        deleteError={deleteError}
+        canDelete={!isViewingPastCycle}
+        onClose={closeExpenseDetail}
+        onPaySplit={(split, payer) => {
+          if (!activeSelectedExpense) return;
+          const targetExpense = activeSelectedExpense;
+          closeExpenseDetail();
+          setPayContext({
+            splits: [{ split, expense: targetExpense }],
+            toMember: payer,
+          });
+        }}
+        onSplitAction={handleSplitAction}
+        onDeleteExpense={handleSoftDelete}
+      />
+
+      <PaymentSheet
+        open={Boolean(payContext)}
+        onClose={() => setPayContext(null)}
+        splits={payContext?.splits ?? []}
+        toMember={payContext?.toMember}
       />
     </div>
   );

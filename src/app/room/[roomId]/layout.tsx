@@ -1,5 +1,6 @@
 import { RoomBottomNav } from "@/components/room-bottom-nav";
 import { RoomDataProvider } from "@/components/room-data-provider";
+import { RoomTopHeader } from "@/components/room-top-header";
 import {
   fetchMyActiveRooms,
   fetchRoomSnapshot,
@@ -77,7 +78,10 @@ async function RoomLayoutGuard({ children, params }: RoomLayoutProps) {
       }}
     >
       <div className="relative min-h-dvh">
-        <main className="pb-32 pt-[env(safe-area-inset-top)]">{children}</main>
+        <main className="pb-32 pt-[env(safe-area-inset-top)]">
+          <RoomTopHeader />
+          {children}
+        </main>
         <RoomBottomNav roomId={roomId} />
       </div>
     </RoomDataProvider>

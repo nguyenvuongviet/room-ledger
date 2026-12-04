@@ -451,7 +451,7 @@ function ExpenseSheetContent({ onClose }: { onClose: () => void }) {
             <button
               type="button"
               onClick={() => void selectCycle(openCycle.id)}
-              className="shrink-0 rounded-xl bg-slate-900 px-2.5 py-1.5 text-[11px] font-semibold text-white transition-all hover:bg-slate-800 active:scale-[0.97]"
+              className="shrink-0 rounded-xl bg-linear-to-r from-blue-600 to-indigo-600 px-2.5 py-1.5 text-[11px] font-semibold text-white shadow-sm shadow-blue-600/20 ring-1 ring-inset ring-white/20 transition-all hover:from-blue-700 hover:to-indigo-700 active:scale-[0.97]"
             >
               Về {openCycleLabel}
             </button>
