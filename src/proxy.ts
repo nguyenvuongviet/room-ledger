@@ -9,6 +9,39 @@ function getSafeNext(raw: string | null): string | null {
   return null;
 }
 
+const DEAD_SESSION_ERROR_CODES = new Set([
+  "refresh_token_not_found",
+  "refresh_token_already_used",
+  "session_expired",
+  "session_not_found",
+  "bad_jwt",
+]);
+
+function isDeadSessionError(
+  error: { status?: number; code?: string } | null | undefined,
+): boolean {
+  if (!error) return false;
+  if (error.code && DEAD_SESSION_ERROR_CODES.has(error.code)) {
+    return true;
+  }
+  return error.status === 400 || error.status === 401 || error.status === 403;
+}
+
+function expireStaleSupabaseCookies(
+  request: NextRequest,
+  response: NextResponse,
+): void {
+  for (const cookie of request.cookies.getAll()) {
+    if (cookie.name.startsWith("sb-")) {
+      response.cookies.set(cookie.name, "", {
+        path: "/",
+        maxAge: 0,
+        sameSite: "lax",
+      });
+    }
+  }
+}
+
 export async function proxy(request: NextRequest) {
   // Skip auth roundtrip for Next.js router prefetch requests
   if (
@@ -60,17 +93,20 @@ export async function proxy(request: NextRequest) {
     error: userError,
   } = await supabase.auth.getUser();
 
+  const deadSession = isDeadSessionError(userError);
+
+  // Only fall back to cached session on genuine transient/network errors (5xx / timeout),
+  // NEVER on invalid/expired/missing refresh tokens (400/401/403).
   let effectiveUser = user;
-  if (
-    !effectiveUser &&
-    userError &&
-    userError.status !== 401 &&
-    userError.status !== 403
-  ) {
+  if (!effectiveUser && userError && !deadSession) {
     const {
       data: { session },
     } = await supabase.auth.getSession();
     effectiveUser = session?.user ?? null;
+  }
+
+  if (!effectiveUser && deadSession) {
+    expireStaleSupabaseCookies(request, supabaseResponse);
   }
 
   const { pathname, search } = request.nextUrl;
@@ -83,13 +119,24 @@ export async function proxy(request: NextRequest) {
     if (target && target !== "/") {
       url.searchParams.set("next", target);
     }
-    return NextResponse.redirect(url);
+    const redirectResponse = NextResponse.redirect(url);
+    for (const cookie of supabaseResponse.cookies.getAll()) {
+      redirectResponse.cookies.set(cookie);
+    }
+    if (deadSession) {
+      expireStaleSupabaseCookies(request, redirectResponse);
+    }
+    return redirectResponse;
   }
 
   if (effectiveUser && pathname === "/login") {
     const safeNext = getSafeNext(request.nextUrl.searchParams.get("next"));
     const url = new URL(safeNext ?? "/", request.url);
-    return NextResponse.redirect(url);
+    const redirectResponse = NextResponse.redirect(url);
+    for (const cookie of supabaseResponse.cookies.getAll()) {
+      redirectResponse.cookies.set(cookie);
+    }
+    return redirectResponse;
   }
 
   return supabaseResponse;

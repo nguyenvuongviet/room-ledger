@@ -2,7 +2,7 @@
 
 import { BankPicker } from "@/components/bank-picker";
 import { useRoomData } from "@/components/room-data-provider";
-import { isMoMoBin } from "@/lib/banks";
+import { isMoMoBin, isZaloPayBin } from "@/lib/banks";
 import { createClient } from "@/lib/supabase/client";
 import { updateMemberProfile } from "@/lib/supabase/room-service";
 import type { RoomMember } from "@/types";
@@ -121,6 +121,7 @@ function ProfileFormFields({
   );
 
   const isMoMoSelected = isMoMoBin(bankBin);
+  const isZaloPaySelected = isZaloPayBin(bankBin);
 
   function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -162,7 +163,7 @@ function ProfileFormFields({
           htmlFor="settings-bank"
           className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-500"
         >
-          Ngân hàng / Ví MoMo nhận tiền
+          Ngân hàng / Ví MoMo, ZaloPay nhận tiền
         </label>
         <BankPicker id="settings-bank" value={bankBin} onChange={setBankBin} />
       </div>
@@ -172,7 +173,11 @@ function ProfileFormFields({
           htmlFor="settings-stk"
           className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-500"
         >
-          {isMoMoSelected ? "Số điện thoại Ví MoMo" : "Số tài khoản / SĐT MoMo"}
+          {isMoMoSelected
+            ? "Số điện thoại Ví MoMo"
+            : isZaloPaySelected
+              ? "Số điện thoại Ví ZaloPay"
+              : "Số tài khoản / SĐT ví"}
         </label>
         <div className="group relative">
           <CreditCard className="pointer-events-none absolute left-3.5 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-slate-600 transition-colors group-focus-within:text-[#007AFF]" />
@@ -185,7 +190,9 @@ function ProfileFormFields({
             placeholder={
               isMoMoSelected
                 ? "Nhập SĐT 10 số đăng ký MoMo (VD: 0912345678)"
-                : "VD: 0123456789"
+                : isZaloPaySelected
+                  ? "Nhập SĐT 10 số đăng ký ZaloPay (VD: 0912345678)"
+                  : "VD: 0123456789"
             }
             className="glass-input w-full rounded-xl py-2.5 pl-10 pr-3.5 font-mono text-sm placeholder:font-sans placeholder:text-slate-400"
           />

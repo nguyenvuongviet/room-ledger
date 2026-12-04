@@ -13,7 +13,7 @@ interface QrInfoCardProps {
   onQrImgError: () => void;
   recipientDisplayName?: string;
   bankLabel: string;
-  receiverIsMoMo: boolean;
+  receiverIsWallet: boolean;
   accountNo: string;
   accountName: string | null | undefined;
   amount: number;
@@ -30,7 +30,7 @@ export function QrInfoCard({
   onQrImgError,
   recipientDisplayName,
   bankLabel,
-  receiverIsMoMo,
+  receiverIsWallet,
   accountNo,
   accountName,
   amount,
@@ -85,14 +85,14 @@ export function QrInfoCard({
         </div>
         <div className="flex items-center justify-between gap-2 py-2">
           <span className="text-slate-500">
-            {receiverIsMoMo ? "Số điện thoại" : "Số tài khoản"}
+            {receiverIsWallet ? "Số điện thoại" : "Số tài khoản"}
           </span>
           <button
             type="button"
             onClick={() =>
               onCopyText(
                 accountNo,
-                receiverIsMoMo
+                receiverIsWallet
                   ? "Đã copy số điện thoại"
                   : "Đã copy số tài khoản",
               )

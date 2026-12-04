@@ -50,7 +50,7 @@ export function BankPicker({ value, onChange, id }: BankPickerProps) {
             </span>
           ) : (
             <span className="text-slate-400">
-              -- Chọn ngân hàng / Ví MoMo --
+              -- Chọn ngân hàng / Ví MoMo, ZaloPay --
             </span>
           )}
         </span>
@@ -87,7 +87,7 @@ export function BankPicker({ value, onChange, id }: BankPickerProps) {
                 autoFocus
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Tìm MoMo, MBBank, Vietcombank..."
+                placeholder="Tìm MoMo, ZaloPay, MBBank, Vietcombank..."
                 className="glass-input w-full rounded-xl py-2.5 pl-9 pr-3 text-sm placeholder:text-slate-400"
               />
             </div>
@@ -131,13 +131,15 @@ export function BankPicker({ value, onChange, id }: BankPickerProps) {
                     >
                       <div className="flex min-w-0 items-center gap-3">
                         <span
-                          className={`flex h-9 w-12 shrink-0 items-center justify-center rounded-xl text-[11px] font-bold tracking-tight ${
-                            bank.isWallet
+                          className={`flex h-9 w-12 shrink-0 items-center justify-center rounded-xl px-1 text-[10px] font-bold tracking-tight ${
+                            bank.bin === "971025"
                               ? "bg-[#D82D8B]/15 text-[#D82D8B]"
-                              : "bg-sky-500/10 text-[#0066D6]"
+                              : bank.bin === "971101"
+                                ? "bg-[#0068FF]/15 text-[#0068FF]"
+                                : "bg-sky-500/10 text-[#0066D6]"
                           }`}
                         >
-                          {bank.code}
+                          {bank.code === "ZALOPAY" ? "ZaloPay" : bank.code}
                         </span>
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5">
@@ -145,7 +147,13 @@ export function BankPicker({ value, onChange, id }: BankPickerProps) {
                               {bank.shortName}
                             </p>
                             {bank.isWallet && (
-                              <span className="rounded-md bg-pink-100 px-1.5 py-0.5 text-[10px] font-semibold text-[#D82D8B]">
+                              <span
+                                className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
+                                  bank.bin === "971101"
+                                    ? "bg-sky-100 text-[#0068FF]"
+                                    : "bg-pink-100 text-[#D82D8B]"
+                                }`}
+                              >
                                 Ví điện tử
                               </span>
                             )}

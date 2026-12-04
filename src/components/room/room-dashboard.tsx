@@ -25,6 +25,7 @@ import type {
   ExpenseAuditLog,
   ExpenseItem,
   ExpenseSplit,
+  PaySplitItem,
   RoomMember,
 } from "@/types";
 import {
@@ -91,8 +92,7 @@ export function RoomDashboard() {
     null,
   );
   const [payContext, setPayContext] = useState<{
-    split: ExpenseSplit;
-    expenseTitle: string;
+    splits: PaySplitItem[];
     toMember: RoomMember | undefined;
   } | null>(null);
   const [auditLogs, setAuditLogs] = useState<ExpenseAuditLog[]>([]);
@@ -474,8 +474,7 @@ export function RoomDashboard() {
                         type="button"
                         onClick={() =>
                           setPayContext({
-                            split: mySplit,
-                            expenseTitle: expense.title,
+                            splits: [{ split: mySplit, expense }],
                             toMember: payer,
                           })
                         }
@@ -552,8 +551,7 @@ export function RoomDashboard() {
       <PaymentSheet
         open={Boolean(payContext)}
         onClose={() => setPayContext(null)}
-        split={payContext?.split ?? null}
-        expenseTitle={payContext?.expenseTitle ?? ""}
+        splits={payContext?.splits ?? []}
         toMember={payContext?.toMember}
       />
 
@@ -570,8 +568,7 @@ export function RoomDashboard() {
         onPaySplit={(split, payer) => {
           if (!activeSelectedExpense) return;
           setPayContext({
-            split,
-            expenseTitle: activeSelectedExpense.title,
+            splits: [{ split, expense: activeSelectedExpense }],
             toMember: payer,
           });
         }}

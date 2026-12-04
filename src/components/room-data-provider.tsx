@@ -38,6 +38,12 @@ interface ProviderActionResult {
   error: string | null;
 }
 
+export interface BatchSplitActionResult {
+  error: string | null;
+  succeededIds: string[];
+  failedCount: number;
+}
+
 interface RoomDataContextValue {
   room: RoomInfo;
   myRooms: MyRoomSummary[];
@@ -54,7 +60,15 @@ interface RoomDataContextValue {
     splitId: string,
     action: "claim" | "confirm" | "reset",
     paymentMethod?: PaymentMethod | null,
+    methodDisplayLabel?: string,
   ) => Promise<ProviderActionResult>;
+  optimisticBatchUpdateSplitStatus: (params: {
+    splitIds: string[];
+    action: "claim" | "confirm";
+    paymentMethod?: PaymentMethod | null;
+    methodDisplayLabel?: string;
+    counterpartMemberId: string;
+  }) => Promise<BatchSplitActionResult>;
   optimisticUpdateMember: (patch: Partial<RoomMember>) => void;
   optimisticDeleteExpense: (expenseId: string) => Promise<ProviderActionResult>;
 }
@@ -178,6 +192,7 @@ export function RoomDataProvider({
       splitId: string,
       action: "claim" | "confirm" | "reset",
       paymentMethod: PaymentMethod | null = "cash",
+      methodDisplayLabel?: string,
     ): Promise<ProviderActionResult> => {
       const nextStatus: SplitStatus =
         action === "claim"
@@ -244,9 +259,11 @@ export function RoomDataProvider({
         }
 
         if (matchedExpense && matchedSplit) {
-          const methodLabel = formatPaymentMethod(
-            paymentMethod ?? matchedSplit.payment_method ?? "cash",
-          );
+          const methodLabel =
+            methodDisplayLabel ||
+            formatPaymentMethod(
+              paymentMethod ?? matchedSplit.payment_method ?? "cash",
+            );
 
           if (
             action === "claim" &&
@@ -281,6 +298,189 @@ export function RoomDataProvider({
       } catch {
         setExpenses(prevExpenses);
         return { error: "Có lỗi kết nối xảy ra." };
+      }
+    },
+    [
+      expenses,
+      currentMember.id,
+      currentMember.display_name,
+      room.id,
+      notifyRoomUpdated,
+    ],
+  );
+
+  const optimisticBatchUpdateSplitStatus = useCallback(
+    async ({
+      splitIds,
+      action,
+      paymentMethod = null,
+      methodDisplayLabel,
+      counterpartMemberId,
+    }: {
+      splitIds: string[];
+      action: "claim" | "confirm";
+      paymentMethod?: PaymentMethod | null;
+      methodDisplayLabel?: string;
+      counterpartMemberId: string;
+    }): Promise<BatchSplitActionResult> => {
+      const targetIdSet = new Set(splitIds);
+      if (targetIdSet.size === 0) {
+        return { error: null, succeededIds: [], failedCount: 0 };
+      }
+
+      const prevExpenses = expenses;
+      const nowIso = new Date().toISOString();
+      const nextStatus: SplitStatus =
+        action === "claim" ? "claimed" : "confirmed";
+
+      const matchedItems: Array<{
+        split: ExpenseSplit;
+        expense: ExpenseItem;
+      }> = [];
+      for (const exp of prevExpenses) {
+        for (const s of exp.splits) {
+          if (targetIdSet.has(s.id)) {
+            matchedItems.push({ split: s, expense: exp });
+          }
+        }
+      }
+
+      if (matchedItems.length === 0) {
+        return { error: null, succeededIds: [], failedCount: 0 };
+      }
+
+      // Apply single optimistic update across the batch
+      setExpenses((curr) =>
+        curr.map((exp) => ({
+          ...exp,
+          splits: exp.splits.map((s) =>
+            targetIdSet.has(s.id)
+              ? {
+                  ...s,
+                  status: nextStatus,
+                  payment_method:
+                    action === "claim"
+                      ? (paymentMethod ?? "bank")
+                      : (paymentMethod ?? s.payment_method ?? "cash"),
+                  paid_at: action === "claim" ? nowIso : s.paid_at,
+                  confirmed_at: action === "confirm" ? nowIso : s.confirmed_at,
+                }
+              : s,
+          ),
+        })),
+      );
+
+      try {
+        const supabase = createClient();
+        const settled = await Promise.allSettled(
+          matchedItems.map(({ split }) =>
+            updateSplitPaymentStatus(supabase, {
+              splitId: split.id,
+              action,
+              paymentMethod:
+                action === "claim"
+                  ? (paymentMethod ?? "bank")
+                  : (paymentMethod ?? split.payment_method ?? "cash"),
+            }),
+          ),
+        );
+
+        const succeededIds: string[] = [];
+        let firstError: string | null = null;
+        let successTotal = 0;
+        let singleTitle = "";
+
+        settled.forEach((res, idx) => {
+          const item = matchedItems[idx];
+          if (res.status === "fulfilled" && !res.value.error) {
+            succeededIds.push(item.split.id);
+            successTotal += item.split.amount;
+            singleTitle = item.expense.title;
+          } else if (!firstError) {
+            firstError =
+              res.status === "fulfilled"
+                ? res.value.error
+                : "Không thể cập nhật trạng thái.";
+          }
+        });
+
+        const failedCount = matchedItems.length - succeededIds.length;
+
+        if (succeededIds.length === 0) {
+          setExpenses(prevExpenses);
+          return {
+            error: firstError || "Không thể cập nhật trạng thái.",
+            succeededIds: [],
+            failedCount,
+          };
+        }
+
+        // Send 1 consolidated push notification per batch
+        if (counterpartMemberId !== currentMember.id) {
+          if (action === "claim") {
+            const methodLabel =
+              methodDisplayLabel ||
+              formatPaymentMethod(paymentMethod ?? "bank");
+
+            triggerPushNotification({
+              roomId: room.id,
+              targetMemberIds: [counterpartMemberId],
+              title:
+                succeededIds.length > 1
+                  ? `${currentMember.display_name} vừa báo chuyển khoản`
+                  : `${currentMember.display_name} báo đã thanh toán`,
+              body:
+                succeededIds.length > 1
+                  ? `Đã thanh toán gộp ${succeededIds.length} khoản • Tổng ${formatVND(successTotal)}`
+                  : `${formatVND(successTotal)} (${methodLabel}) cho '${singleTitle}' — Bấm xác nhận`,
+              url: `/room/${room.id}/settle?tab=receive`,
+              tag:
+                succeededIds.length > 1
+                  ? `split-batch-claim-${counterpartMemberId}`
+                  : `split-claim-${succeededIds[0]}`,
+            });
+          } else {
+            triggerPushNotification({
+              roomId: room.id,
+              targetMemberIds: [counterpartMemberId],
+              title: `${currentMember.display_name} đã xác nhận nhận tiền`,
+              body:
+                succeededIds.length > 1
+                  ? `Đã xác nhận gộp ${succeededIds.length} khoản • Tổng ${formatVND(successTotal)}`
+                  : `Hoàn tất ${formatVND(successTotal)} cho khoản '${singleTitle}'`,
+              url: `/room/${room.id}/settle?tab=done`,
+              tag:
+                succeededIds.length > 1
+                  ? `split-batch-confirm-${counterpartMemberId}`
+                  : `split-confirm-${succeededIds[0]}`,
+            });
+          }
+        }
+
+        await refreshRef.current();
+        notifyRoomUpdated(
+          succeededIds.length > 1
+            ? action === "claim"
+              ? "split_batch_claimed"
+              : "split_batch_confirmed"
+            : "split_updated",
+        );
+
+        return {
+          error:
+            failedCount > 0
+              ? `Đã cập nhật ${succeededIds.length}/${matchedItems.length} khoản. Có ${failedCount} khoản lỗi.`
+              : null,
+          succeededIds,
+          failedCount,
+        };
+      } catch {
+        setExpenses(prevExpenses);
+        return {
+          error: "Có lỗi kết nối xảy ra.",
+          succeededIds: [],
+          failedCount: matchedItems.length,
+        };
       }
     },
     [
@@ -342,6 +542,7 @@ export function RoomDataProvider({
       notifyRoomUpdated,
       optimisticUpdateRoom,
       optimisticUpdateSplitStatus,
+      optimisticBatchUpdateSplitStatus,
       optimisticUpdateMember,
       optimisticDeleteExpense,
     }),
@@ -357,6 +558,7 @@ export function RoomDataProvider({
       notifyRoomUpdated,
       optimisticUpdateRoom,
       optimisticUpdateSplitStatus,
+      optimisticBatchUpdateSplitStatus,
       optimisticUpdateMember,
       optimisticDeleteExpense,
     ],

@@ -7,9 +7,23 @@ export const VIETNAM_BANKS: BankInfo[] = [
     code: "MOMO",
     vietqrCode: "momo",
     appId: "momo",
+    appScheme: "momo://",
     name: "Ví điện tử MoMo",
     shortName: "MoMo",
     isWallet: true,
+    deeplinkSupported: false,
+  },
+  {
+    bin: "971101",
+    code: "ZALOPAY",
+    vietqrCode: "zalopay",
+    appId: "zalopay",
+    appScheme: "zalopay://",
+    name: "Ví điện tử ZaloPay",
+    shortName: "ZaloPay",
+    logo: "https://cdn.vietqr.io/img/ZALOPAY.png",
+    isWallet: true,
+    deeplinkSupported: false,
   },
   {
     bin: "970422",
@@ -178,6 +192,16 @@ export function isMoMoBin(bin: string | null | undefined): boolean {
   return upper === "971025" || upper === "MOMO";
 }
 
+export function isZaloPayBin(bin: string | null | undefined): boolean {
+  if (!bin) return false;
+  const upper = bin.trim().toUpperCase();
+  return upper === "971101" || upper === "ZALOPAY";
+}
+
+export function isWalletBin(bin: string | null | undefined): boolean {
+  return isMoMoBin(bin) || isZaloPayBin(bin);
+}
+
 export function resolveVietQrBin(
   bankBin: string | null | undefined,
 ): string | null {
@@ -185,6 +209,7 @@ export function resolveVietQrBin(
   const trimmed = bankBin.trim();
   if (!trimmed) return null;
   if (isMoMoBin(trimmed)) return "971025";
+  if (isZaloPayBin(trimmed)) return "971101";
   const found = getBankByBinOrCode(trimmed);
   if (found) return found.bin;
   return /^\d{6}$/.test(trimmed) ? trimmed : null;
@@ -197,6 +222,9 @@ export function getBankByBinOrCode(
   const normalized = binOrCode.trim().toUpperCase();
   if (normalized === "971025" || normalized === "MOMO") {
     return VIETNAM_BANKS.find((b) => b.bin === "971025");
+  }
+  if (normalized === "971101" || normalized === "ZALOPAY") {
+    return VIETNAM_BANKS.find((b) => b.bin === "971101");
   }
   return VIETNAM_BANKS.find(
     (bank) =>

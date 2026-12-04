@@ -39,15 +39,15 @@ public/
 src/
   ├── proxy.ts                          # Auth guard, 1-year session cookie tolerance, exclude /api/* & assets
   ├── types/
-  │   ├── room.ts                       # Domain types: RoomInfo, MyRoomSummary, RoomMember, ExpenseItem, ExpenseSplit, ExpenseAuditLog, BankInfo, YearMonth, RoomInitialData
+  │   ├── room.ts                       # Domain types: RoomInfo, MyRoomSummary, RoomMember, ExpenseItem, ExpenseSplit, PaySplitItem, UnpaidGroupByReceiver, ClaimedGroupByPayer, PaymentMethod, PaymentUiMethod, BankInfo, YearMonth, RoomInitialData
   │   └── index.ts
   ├── lib/
-  │   ├── banks.ts                      # VIETNAM_BANKS (MoMo BIN 971025 + 17 ngân hàng), SENDER_BANK_APPS, resolveVietQrBin, getBankByBinOrCode, isMoMoBin
+  │   ├── banks.ts                      # VIETNAM_BANKS (MoMo 971025, ZaloPay 971101 + 17 ngân hàng), SENDER_BANK_APPS, isMoMoBin, isZaloPayBin, isWalletBin, resolveVietQrBin, getBankByBinOrCode
   │   ├── cookies.ts                    # LAST_ROOM_COOKIE_NAME ("sotro_last_room_id"), setLastRoomCookie, clearLastRoomCookie
   │   ├── format.ts                     # formatVND, formatCompactVND, formatDotNumber, parseDigits, formatShortDateTime, formatPaymentMethod
   │   ├── push-client.ts                # Service Worker registration, VAPID push subscribe/unsubscribe, tryAutoSubscribePush, triggerPushNotification
-  │   ├── settlement.ts                 # Pure functions: splitAmountEqually, computeRoomBalances, computeSettleOverview, classifyExpense, groupExpensesByMonth, computeMonthlyStats
-  │   ├── vietqr.ts                     # sanitizeTransferText, CRC16, generateVietQRString, buildVietQrImageUrl, buildVietQrProxyUrl, buildBankDeepLink, buildMomoLink, rasterizeProxyImageToPngBlob, saveQRImageFromUrl
+  │   ├── settlement.ts                 # Pure functions: splitAmountEqually, computeRoomBalances, computeSettleOverview, groupUnpaidSplitsByReceiver, groupClaimedSplitsByPayer, classifyExpense, groupExpensesByMonth, computeMonthlyStats
+  │   ├── vietqr.ts                     # sanitizeTransferText, CRC16, generateVietQRString, buildVietQrImageUrl, buildVietQrProxyUrl, buildBankDeepLink, buildMomoLink, buildZaloPayLink, rasterizeProxyImageToPngBlob, saveQRImageFromUrl
   │   └── supabase/
   │       ├── client.ts                 # Browser singleton client (persistSession + autoRefreshToken + cookie 1 năm)
   │       ├── server.ts                 # Server cookies() Supabase client
@@ -63,7 +63,7 @@ src/
   │   ├── layout.tsx, manifest.ts
   │   ├── page.tsx                      # Điều hướng sotro_last_room_id / activeRooms[0] / /onboarding
   │   ├── login/page.tsx                # Đăng nhập / Đăng ký (hard reload window.location.replace)
-  │   ├── onboarding/page.tsx           # Tạo phòng / Nhập mã 6 ký tự
+  │   ├── onboarding/page.tsx           # Tạo phòng / Nhập mã 6 ký tự (hỗ trợ STK / SĐT MoMo, ZaloPay)
   │   ├── join/[code]/page.tsx          # Join / tái kích hoạt qua invite_code
   │   ├── api/
   │   │   ├── keep-alive/route.ts       # Cron ping Supabase tránh pause (CRON_SECRET)
@@ -77,26 +77,26 @@ src/
   │       ├── stats/page.tsx            # -> StatsView
   │       └── settings/page.tsx         # -> RoomSettingsView
   └── components/
-      ├── bank-picker.tsx               # Sheet tìm & chọn ngân hàng / Ví MoMo
+      ├── bank-picker.tsx               # Sheet tìm & chọn ngân hàng / Ví MoMo / Ví ZaloPay
       ├── room-bottom-nav.tsx           # Liquid Glass dock 4 tab
-      ├── room-data-provider.tsx        # Context state + optimistic updates + useRoomRealtime
+      ├── room-data-provider.tsx        # Context state + optimistic updates (single & batch RPC) + useRoomRealtime
       ├── room-switcher-sheet.tsx       # Sheet chuyển nhanh nhiều phòng
       ├── expense/
       │   ├── expense-sheet.tsx         # Sheet ghi chi tiêu 3 giây + 2 luồng Web Push (người nợ & ghi hộ)
       │   └── expense-detail-modal.tsx  # Chi tiết khoản chi, split status, audit log & xóa mềm
       ├── payment/
-      │   ├── payment-sheet.tsx         # Luồng 2 bước ưu tiên QR (Ngân hàng / MoMo / Tiền mặt)
+      │   ├── payment-sheet.tsx         # Hỗ trợ lẻ & gộp nhiều khoản (splits: PaySplitItem[]); 4 tab Ngân hàng / MoMo / ZaloPay / Tiền mặt
       │   ├── qr-info-card.tsx          # Toggle Xem/Ẩn QR + fallback QRCodeCanvas + copy từng dòng
       │   └── bank-app-grid.tsx         # Grid 12 app ngân hàng
       └── room/
           ├── room-dashboard.tsx        # Sổ chợ, balance banner, feed chi tiêu & quick pay/confirm
-          ├── settle-view.tsx           # Chốt sổ 3 tab (?tab=pay | receive | done)
+          ├── settle-view.tsx           # Chốt sổ 3 tab (?tab=pay | receive | done): gom theo đối tác, chọn linh hoạt & Thanh toán gộp / Xác nhận tất cả
           ├── stats-view.tsx            # Biểu đồ xu hướng 6 tháng, nhóm chi tiêu & đóng góp thành viên
           └── settings/
               ├── room-settings-view.tsx
               ├── room-invite-card.tsx  # Đổi tên phòng, mã mời & link mời
               ├── room-members-card.tsx
-              ├── profile-settings-form.tsx # Form hồ sơ keyed theo dữ liệu member + chế độ tạm vắng
+              ├── profile-settings-form.tsx # Form hồ sơ keyed theo dữ liệu member + chế độ tạm vắng + Ví MoMo/ZaloPay
               ├── push-settings-card.tsx
               └── leave-room-modal.tsx
 ```
@@ -110,12 +110,18 @@ src/
 2. **Cô lập phiên đăng nhập & Cache:**
    - `<RoomDataProvider key={`${roomId}:${user.id}`} currentUserId={user.id}>` + `onAuthStateChange` kiểm tra lệch `user.id` → reload.
    - Đăng nhập / Đăng ký / Đăng xuất luôn dùng `window.location.replace(...)`; khi Đăng xuất gọi `clearLastRoomCookie()`, `removeAllChannels()`, `signOut()`.
-3. **VietQR & MoMo (`src/lib/banks.ts`, `src/lib/vietqr.ts`, `src/components/payment/`):**
-   - BIN MoMo `971025` + ánh xạ ngược từ `"MOMO"`; proxy `/api/vietqr-image` + preload rasterize SVG→PNG 2x; Android/Desktop tải PNG trực tiếp qua `<a download>`, iOS dùng Web Share API `{ files }` đồng bộ 0ms; link mở app dùng `<a rel="noopener noreferrer">` (chỉ `target="_blank"` với URL `https://`, bỏ với `momo://`), không `await` trước khi điều hướng.
-4. **Web Push Notification:**
+   - `src/proxy.ts` luôn sao chép `supabaseResponse.cookies` sang mọi `NextResponse.redirect(...)` (tránh mất refresh token vừa xoay vòng khi redirect khỏi `/login`), bỏ qua fallback `getSession()` với lỗi token chết (`400/401/403`, `refresh_token_not_found`), và hết hạn toàn bộ cookie `sb-*` (`Max-Age=0`) ngay khi phiên không còn hợp lệ.
+3. **VietQR, Ví MoMo & Ví ZaloPay (`src/lib/banks.ts`, `src/lib/vietqr.ts`, `src/components/payment/`):**
+   - **MoMo BIN `971025`** & **ZaloPay BIN `971101`** (cùng tương thích ngược `'MOMO'` / `'ZALOPAY'`): cả hai ví đều có BIN Napas chính thức, hỗ trợ tạo ảnh VietQR từ `img.vietqr.io` + fallback EMVCo `QRCodeCanvas` ở vai trò tài khoản nhận tiền.
+   - Với `dl.vietqr.io`: không hỗ trợ `app=momo` hay `app=zalopay` (trả HTTP 404 trên mobile UA), nên `buildMomoLink()` trả `momo://` và `buildZaloPayLink()` trả `zalopay://` (dùng `<a rel="noopener noreferrer">`, chỉ đặt `target="_blank"` với `http(s)://`, không `await` trước khi bấm mở app).
+   - Lưu ý DB Constraint: `expense_splits.payment_method` trong `supabase/schema.sql` có `CHECK (payment_method IN ('bank', 'momo', 'cash'))`; khi thanh toán qua tab UI `zalopay`, app ghi nhận phương thức DB là `'bank'` và hiển thị `'ZaloPay'` trong Push notification ngay lúc gửi.
+4. **Thanh toán gộp & Xác nhận gộp (`src/lib/settlement.ts`, `src/components/room-data-provider.tsx`, `src/components/room/settle-view.tsx`, `src/components/payment/payment-sheet.tsx`):**
+   - `groupUnpaidSplitsByReceiver()` và `groupClaimedSplitsByPayer()` gom khoản theo từng đối tác; ở tab `Cần trả` nếu nợ ≥2 khoản cùng người nhận cho phép tích chọn linh hoạt & **"Thanh toán gộp"**, còn ở tab `Chờ thu` nếu đối tác đã báo chuyển ≥2 khoản cho phép **"Xác nhận tất cả"** hoặc duyệt/từ chối (`reset`) từng dòng.
+   - `optimisticBatchUpdateSplitStatus` gọi song song `update_split_payment_status` bằng `Promise.allSettled`, cập nhật optimistic một lượt, chỉ gọi `refreshRoomData()` **1 lần**, `notifyRoomUpdated('split_batch_claimed' | 'split_batch_confirmed')` **1 lần**, và gửi **1 Web Push gộp duy nhất**.
+5. **Web Push Notification:**
    - `ExpenseSheet` tách Push tới người nợ (`amount > 0 && member_id !== paidBy && member_id !== currentMemberId`) và người ứng hộ (`paidBy !== currentMemberId`).
    - Deep-link tới `/room/[roomId]`, `/room/[roomId]/settle?tab=receive`, `/room/[roomId]/settle?tab=done`, đồng bộ với `PUSH_NAVIGATE` trong `public/sw.js`.
-5. **Hạ tầng Vercel & Safe-Area iOS:**
+6. **Hạ tầng Vercel & Safe-Area iOS:**
    - `vercel.json` đặt `regions: ["sin1"]` + cron `GET /api/keep-alive` (`0 2 */5 * *`).
    - `globals.css` giữ `.app-backdrop` fixed `inset: 0; height: 100dvh; z-index: -1` và `viewportFit: "cover"` trong `src/app/layout.tsx` để tràn nền dưới Dynamic Island.
 

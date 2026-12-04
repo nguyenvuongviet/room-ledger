@@ -17,13 +17,16 @@ export interface BankDeepLinkParams {
   callbackUrl?: string;
 }
 
-export interface MomoLinkParams {
+export interface WalletLinkParams {
   receiverBankBin: string | null | undefined;
   receiverAccountNo: string | null | undefined;
   receiverAccountName?: string | null;
   amount: number;
   description: string;
 }
+
+export type MomoLinkParams = WalletLinkParams;
+export type ZaloPayLinkParams = WalletLinkParams;
 
 export interface VietQrImageParams {
   bankBin: string | null | undefined;
@@ -270,6 +273,21 @@ export function buildMomoLink({
   if (!cleanAccountNo) return null;
 
   return "momo://";
+}
+
+/**
+ * Builds ZaloPay app shortcut link.
+ * Verified via api.vietqr.io/v2/ios-app-deeplinks, android-app-deeplinks, and dl.vietqr.io:
+ * dl.vietqr.io/pay?app=zalopay returns HTTP 404 on mobile UA, so falls back cleanly to zalopay://.
+ */
+export function buildZaloPayLink({
+  receiverAccountNo,
+}: ZaloPayLinkParams): string | null {
+  if (!receiverAccountNo) return null;
+  const cleanAccountNo = receiverAccountNo.replace(/\s+/g, "");
+  if (!cleanAccountNo) return null;
+
+  return "zalopay://";
 }
 
 export type SaveQrResult = "shared" | "downloaded" | "cancelled";

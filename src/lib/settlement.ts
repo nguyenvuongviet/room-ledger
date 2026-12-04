@@ -1,9 +1,13 @@
-import type { ExpenseItem, ExpenseSplit, RoomMember, YearMonth } from "@/types";
+import type {
+  ClaimedGroupByPayer,
+  ExpenseItem,
+  PaySplitItem,
+  RoomMember,
+  UnpaidGroupByReceiver,
+  YearMonth,
+} from "@/types";
 
-export interface SplitItemView {
-  split: ExpenseSplit;
-  expense: ExpenseItem;
-}
+export type SplitItemView = PaySplitItem;
 
 export interface RoomBalanceResult {
   totalRoomSpend: number;
@@ -225,6 +229,83 @@ export function computeSettleOverview(
     totalToPay: sumPay,
     totalToCollect: sumCollect,
   };
+}
+
+/**
+ * Groups current member's unpaid splits (`status === "unpaid"`) by receiver (`paid_by`).
+ */
+export function groupUnpaidSplitsByReceiver(
+  expenses: ExpenseItem[],
+  members: RoomMember[],
+  currentMemberId: string,
+): UnpaidGroupByReceiver[] {
+  const memberMap = new Map(members.map((m) => [m.id, m]));
+  const groups = new Map<string, UnpaidGroupByReceiver>();
+
+  for (const expense of expenses) {
+    if (expense.deleted_at) continue;
+    for (const split of expense.splits) {
+      if (split.member_id !== currentMemberId) continue;
+      if (split.member_id === expense.paid_by) continue;
+      if (split.status !== "unpaid") continue;
+
+      const receiverId = expense.paid_by;
+      const existing = groups.get(receiverId);
+      if (existing) {
+        existing.items.push({ split, expense });
+        existing.totalAmount += split.amount;
+      } else {
+        groups.set(receiverId, {
+          receiverId,
+          receiver: memberMap.get(receiverId),
+          items: [{ split, expense }],
+          totalAmount: split.amount,
+        });
+      }
+    }
+  }
+
+  return Array.from(groups.values()).sort(
+    (a, b) => b.totalAmount - a.totalAmount,
+  );
+}
+
+/**
+ * Groups debtor splits awaiting confirmation (`status === "claimed"`) by debtor (`split.member_id`).
+ */
+export function groupClaimedSplitsByPayer(
+  expenses: ExpenseItem[],
+  members: RoomMember[],
+  currentMemberId: string,
+): ClaimedGroupByPayer[] {
+  const memberMap = new Map(members.map((m) => [m.id, m]));
+  const groups = new Map<string, ClaimedGroupByPayer>();
+
+  for (const expense of expenses) {
+    if (expense.deleted_at || expense.paid_by !== currentMemberId) continue;
+    for (const split of expense.splits) {
+      if (split.member_id === currentMemberId) continue;
+      if (split.status !== "claimed") continue;
+
+      const payerId = split.member_id;
+      const existing = groups.get(payerId);
+      if (existing) {
+        existing.items.push({ split, expense });
+        existing.totalAmount += split.amount;
+      } else {
+        groups.set(payerId, {
+          payerId,
+          payer: memberMap.get(payerId),
+          items: [{ split, expense }],
+          totalAmount: split.amount,
+        });
+      }
+    }
+  }
+
+  return Array.from(groups.values()).sort(
+    (a, b) => b.totalAmount - a.totalAmount,
+  );
 }
 
 export function classifyExpense(title: string): ExpenseCategoryKey {

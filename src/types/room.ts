@@ -1,5 +1,6 @@
 export type SplitStatus = "unpaid" | "claimed" | "confirmed";
 export type PaymentMethod = "bank" | "momo" | "cash";
+export type PaymentUiMethod = "bank" | "momo" | "zalopay" | "cash";
 export type MemberRole = "owner" | "member";
 
 export interface RoomInfo {
@@ -71,11 +72,31 @@ export interface BankInfo {
   code: string;
   vietqrCode: string;
   appId: string;
+  appScheme?: string;
   name: string;
   shortName: string;
   logo?: string;
   isWallet?: boolean;
   deeplinkSupported?: boolean;
+}
+
+export interface PaySplitItem {
+  split: ExpenseSplit;
+  expense: ExpenseItem;
+}
+
+export interface UnpaidGroupByReceiver {
+  receiverId: string;
+  receiver: RoomMember | undefined;
+  items: PaySplitItem[];
+  totalAmount: number;
+}
+
+export interface ClaimedGroupByPayer {
+  payerId: string;
+  payer: RoomMember | undefined;
+  items: PaySplitItem[];
+  totalAmount: number;
 }
 
 export interface YearMonth {

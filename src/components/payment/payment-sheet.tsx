@@ -8,6 +8,8 @@ import {
   SENDER_BANK_APPS,
   getBankByBinOrCode,
   isMoMoBin,
+  isWalletBin,
+  isZaloPayBin,
 } from "@/lib/banks";
 import { formatVND } from "@/lib/format";
 import {
@@ -15,21 +17,29 @@ import {
   buildMomoLink,
   buildVietQrImageUrl,
   buildVietQrProxyUrl,
+  buildZaloPayLink,
   generateVietQRString,
   rasterizeProxyImageToPngBlob,
   sanitizeTransferText,
   saveQRImageFromUrl,
 } from "@/lib/vietqr";
-import type { ExpenseSplit, PaymentMethod, RoomMember } from "@/types";
+import type {
+  PaySplitItem,
+  PaymentMethod,
+  PaymentUiMethod,
+  RoomMember,
+} from "@/types";
 import {
   AlertCircle,
   Banknote,
   Check,
+  ChevronDown,
   Copy,
   Download,
   ExternalLink,
   Landmark,
   Loader2,
+  Smartphone,
   Wallet,
   X,
 } from "lucide-react";
@@ -39,8 +49,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 interface PaymentSheetProps {
   open: boolean;
   onClose: () => void;
-  split: ExpenseSplit | null;
-  expenseTitle: string;
+  splits: PaySplitItem[];
   toMember: RoomMember | undefined;
 }
 
@@ -49,45 +58,50 @@ const FAVORITE_BANK_KEY = "so-tro-favorite-bank-app";
 export function PaymentSheet({
   open,
   onClose,
-  split,
-  expenseTitle,
+  splits,
   toMember,
 }: PaymentSheetProps) {
-  if (!open || !split) return null;
+  if (!open || splits.length === 0) return null;
+
+  const key = `${splits.map((s) => s.split.id).join(",")}:${toMember?.id ?? ""}:${toMember?.bank_bin ?? ""}`;
 
   return (
     <PaymentSheetContent
-      key={`${split.id}:${toMember?.id ?? ""}:${toMember?.bank_bin ?? ""}`}
+      key={key}
       onClose={onClose}
-      split={split}
-      expenseTitle={expenseTitle}
+      splits={splits}
       toMember={toMember}
     />
   );
 }
 
+function getInitialPaymentMethod(bankBin: string | null | undefined): PaymentUiMethod {
+  if (isMoMoBin(bankBin)) return "momo";
+  if (isZaloPayBin(bankBin)) return "zalopay";
+  return "bank";
+}
+
 function PaymentSheetContent({
   onClose,
-  split,
-  expenseTitle,
+  splits,
   toMember,
 }: {
   onClose: () => void;
-  split: ExpenseSplit;
-  expenseTitle: string;
+  splits: PaySplitItem[];
   toMember: RoomMember | undefined;
 }) {
   const isClient = useIsClient();
-  const { optimisticUpdateSplitStatus } = useRoomData();
+  const { room, optimisticBatchUpdateSplitStatus } = useRoomData();
   const hiddenQrRef = useRef<HTMLDivElement>(null);
   const preloadedBlobRef = useRef<Blob | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const [method, setMethod] = useState<PaymentMethod>(() =>
-    isMoMoBin(toMember?.bank_bin) ? "momo" : "bank",
+  const [method, setMethod] = useState<PaymentUiMethod>(() =>
+    getInitialPaymentMethod(toMember?.bank_bin),
   );
   const [chosenAppCode, setChosenAppCode] = useState<string | null>(null);
   const [showQR, setShowQR] = useState(false);
+  const [showBatchDetails, setShowBatchDetails] = useState(false);
   const [qrSaved, setQrSaved] = useState(false);
   const [qrImgFailed, setQrImgFailed] = useState(false);
   const [savingQR, setSavingQR] = useState(false);
@@ -103,6 +117,12 @@ function PaymentSheetContent({
     };
   }, []);
 
+  const isBatch = splits.length > 1;
+  const totalAmount = useMemo(
+    () => splits.reduce((sum, item) => sum + item.split.amount, 0),
+    [splits],
+  );
+
   const storedAppCode = useMemo(() => {
     if (!isClient) return null;
     try {
@@ -117,10 +137,17 @@ function PaymentSheetContent({
 
   const senderAppCode = chosenAppCode ?? storedAppCode ?? "mb";
 
-  const transferDesc = useMemo(
-    () => sanitizeTransferText(`SOTRO ${expenseTitle}`, 25),
-    [expenseTitle],
-  );
+  const transferDesc = useMemo(() => {
+    if (splits.length === 1) {
+      return sanitizeTransferText(`SOTRO ${splits[0].expense.title}`, 25);
+    }
+    const baseText = `Tra gop ${splits.length} khoan`;
+    const withRoom = sanitizeTransferText(`${baseText} ${room.name}`, 100);
+    if (withRoom.length > 0 && withRoom.length <= 25) {
+      return withRoom;
+    }
+    return sanitizeTransferText(baseText, 25);
+  }, [splits, room.name]);
 
   const selectedSenderBank = useMemo(
     () =>
@@ -135,6 +162,8 @@ function PaymentSheetContent({
   );
 
   const receiverIsMoMo = isMoMoBin(toMember?.bank_bin);
+  const receiverIsZaloPay = isZaloPayBin(toMember?.bank_bin);
+  const receiverIsWallet = isWalletBin(toMember?.bank_bin);
   const hasBankOrWalletAccount = Boolean(
     toMember?.bank_bin && toMember?.bank_account_no,
   );
@@ -145,21 +174,31 @@ function PaymentSheetContent({
       receiverBankBin: toMember?.bank_bin,
       receiverAccountNo: toMember?.bank_account_no,
       receiverAccountName: toMember?.bank_account_name,
-      amount: split.amount,
+      amount: totalAmount,
       description: transferDesc,
       callbackUrl: isClient ? window.location.href : undefined,
     });
-  }, [split, selectedSenderBank.appId, toMember, transferDesc, isClient]);
+  }, [totalAmount, selectedSenderBank.appId, toMember, transferDesc, isClient]);
 
   const momoLinkUrl = useMemo(() => {
     return buildMomoLink({
       receiverBankBin: toMember?.bank_bin,
       receiverAccountNo: toMember?.bank_account_no,
       receiverAccountName: toMember?.bank_account_name,
-      amount: split.amount,
+      amount: totalAmount,
       description: transferDesc,
     });
-  }, [split, toMember, transferDesc]);
+  }, [totalAmount, toMember, transferDesc]);
+
+  const zaloPayLinkUrl = useMemo(() => {
+    return buildZaloPayLink({
+      receiverBankBin: toMember?.bank_bin,
+      receiverAccountNo: toMember?.bank_account_no,
+      receiverAccountName: toMember?.bank_account_name,
+      amount: totalAmount,
+      description: transferDesc,
+    });
+  }, [totalAmount, toMember, transferDesc]);
 
   const qrValue = useMemo(() => {
     if (!recipientBank || !toMember?.bank_account_no) {
@@ -168,10 +207,10 @@ function PaymentSheetContent({
     return generateVietQRString({
       bankBin: recipientBank.bin,
       accountNo: toMember.bank_account_no,
-      amount: split.amount,
+      amount: totalAmount,
       description: transferDesc,
     });
-  }, [split, recipientBank, toMember, transferDesc]);
+  }, [totalAmount, recipientBank, toMember, transferDesc]);
 
   const vietQrSvgUrl = useMemo(() => {
     if (!toMember?.bank_bin || !toMember?.bank_account_no) {
@@ -181,12 +220,12 @@ function PaymentSheetContent({
       bankBin: toMember.bank_bin,
       accountNo: toMember.bank_account_no,
       accountName: toMember.bank_account_name,
-      amount: split.amount,
+      amount: totalAmount,
       description: transferDesc,
       template: "print",
       format: "svg",
     });
-  }, [split, toMember, transferDesc]);
+  }, [totalAmount, toMember, transferDesc]);
 
   const vietQrProxyUrl = useMemo(() => {
     if (!toMember?.bank_bin || !toMember?.bank_account_no) {
@@ -196,10 +235,10 @@ function PaymentSheetContent({
       bankBin: toMember.bank_bin,
       accountNo: toMember.bank_account_no,
       accountName: toMember.bank_account_name,
-      amount: split.amount,
+      amount: totalAmount,
       description: transferDesc,
     });
-  }, [split, toMember, transferDesc]);
+  }, [totalAmount, toMember, transferDesc]);
 
   const showCopiedToast = useCallback((msg: string) => {
     setToast(msg);
@@ -228,7 +267,6 @@ function PaymentSheetContent({
     }
   }
 
-  // Preload & rasterize VietQR PNG in background so iOS Share Sheet gets a true image/png File at 0ms
   useEffect(() => {
     if (!vietQrProxyUrl) {
       preloadedBlobRef.current = null;
@@ -271,21 +309,39 @@ function PaymentSheetContent({
     }
   }
 
-  async function handleClaimPayment(selectedMethod: PaymentMethod) {
-    if (submitting) return;
+  async function handleClaimPayment(uiMethod: PaymentUiMethod) {
+    if (submitting || splits.length === 0) return;
     setError(null);
     setSubmitting(true);
 
-    const { error: rpcErr } = await optimisticUpdateSplitStatus(
-      split.id,
-      "claim",
-      selectedMethod,
-    );
+    // Map ZaloPay cleanly to 'bank' to satisfy DB constraint CHECK (payment_method IN ('bank', 'momo', 'cash'))
+    const dbPaymentMethod: PaymentMethod =
+      uiMethod === "zalopay" ? "bank" : uiMethod;
+    const methodDisplayLabel =
+      uiMethod === "zalopay"
+        ? "ZaloPay"
+        : uiMethod === "momo"
+          ? "MoMo"
+          : uiMethod === "cash"
+            ? "Tiền mặt"
+            : "Ngân hàng";
+
+    const counterpartMemberId =
+      toMember?.id ?? splits[0].expense.paid_by;
+
+    const { error: batchErr, succeededIds } =
+      await optimisticBatchUpdateSplitStatus({
+        splitIds: splits.map((s) => s.split.id),
+        action: "claim",
+        paymentMethod: dbPaymentMethod,
+        methodDisplayLabel,
+        counterpartMemberId,
+      });
 
     setSubmitting(false);
 
-    if (rpcErr) {
-      setError(rpcErr);
+    if (batchErr && succeededIds.length === 0) {
+      setError(batchErr);
       return;
     }
 
@@ -353,7 +409,7 @@ function PaymentSheetContent({
         </div>
 
         {/* Summary Header */}
-        <div className="mb-4 text-center">
+        <div className="mb-3 text-center">
           <p className="text-xs font-medium text-slate-500">
             Thanh toán cho{" "}
             <strong className="font-semibold text-slate-800">
@@ -361,12 +417,52 @@ function PaymentSheetContent({
             </strong>
           </p>
           <p className="mt-0.5 text-3xl font-bold tracking-tight text-slate-900 tabular-nums">
-            {formatVND(split.amount)}
+            {formatVND(totalAmount)}
           </p>
           <p className="mt-0.5 truncate text-xs text-slate-500">
-            {expenseTitle}
+            {isBatch
+              ? `Thanh toán gộp ${splits.length} khoản chi`
+              : splits[0].expense.title}
           </p>
         </div>
+
+        {/* Collapsible Batch Summary Block */}
+        {isBatch && (
+          <div className="mb-3 rounded-2xl border border-sky-200/80 bg-sky-50/75 px-3.5 py-2.5 text-xs">
+            <button
+              type="button"
+              onClick={() => setShowBatchDetails((prev) => !prev)}
+              className="flex w-full items-center justify-between font-semibold text-[#0066D6]"
+            >
+              <span>Gộp {splits.length} khoản chi</span>
+              <span className="inline-flex items-center gap-1 text-[11px]">
+                {showBatchDetails ? "Thu gọn" : "Xem chi tiết"}
+                <ChevronDown
+                  className={`h-3.5 w-3.5 transition-transform ${
+                    showBatchDetails ? "rotate-180" : ""
+                  }`}
+                />
+              </span>
+            </button>
+            {showBatchDetails && (
+              <div className="mt-2 divide-y divide-sky-200/60 border-t border-sky-200/60 pt-1.5">
+                {splits.map(({ split, expense }) => (
+                  <div
+                    key={split.id}
+                    className="flex items-center justify-between gap-2 py-1"
+                  >
+                    <span className="truncate text-slate-700">
+                      {expense.title}
+                    </span>
+                    <span className="shrink-0 font-semibold text-slate-900 tabular-nums">
+                      {formatVND(split.amount)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {toast && (
           <div className="mb-3 flex items-center justify-center gap-1.5 rounded-2xl bg-emerald-500/15 px-3 py-2 text-xs font-semibold text-emerald-700">
@@ -381,44 +477,57 @@ function PaymentSheetContent({
           </div>
         )}
 
-        {/* 3 Payment Method Tabs */}
-        <div className="liquid-glass-pill mb-4 grid grid-cols-3 rounded-2xl p-1">
+        {/* 4 Payment Method Tabs */}
+        <div className="liquid-glass-pill mb-4 grid grid-cols-4 gap-0.5 rounded-2xl p-1">
           <button
             type="button"
             onClick={() => setMethod("bank")}
-            className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold transition-all duration-200 active:scale-[0.97] ${
+            className={`flex items-center justify-center gap-1 rounded-xl py-2 text-[11px] font-semibold transition-all duration-200 active:scale-[0.97] ${
               method === "bank"
                 ? "bg-linear-to-b from-[#0A84FF] to-[#0066D6] text-white shadow-sm shadow-blue-500/25"
                 : "text-slate-600 hover:text-slate-900"
             }`}
           >
-            <Landmark className="h-3.5 w-3.5" />
+            <Landmark className="h-3.5 w-3.5 shrink-0" />
             <span>Ngân hàng</span>
           </button>
 
           <button
             type="button"
             onClick={() => setMethod("momo")}
-            className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold transition-all duration-200 active:scale-[0.97] ${
+            className={`flex items-center justify-center gap-1 rounded-xl py-2 text-[11px] font-semibold transition-all duration-200 active:scale-[0.97] ${
               method === "momo"
                 ? "bg-[#D82D8B] text-white shadow-sm shadow-pink-500/25"
                 : "text-slate-600 hover:text-slate-900"
             }`}
           >
-            <Wallet className="h-3.5 w-3.5" />
-            <span>Ví MoMo</span>
+            <Wallet className="h-3.5 w-3.5 shrink-0" />
+            <span>MoMo</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMethod("zalopay")}
+            className={`flex items-center justify-center gap-1 rounded-xl py-2 text-[11px] font-semibold transition-all duration-200 active:scale-[0.97] ${
+              method === "zalopay"
+                ? "bg-[#0068FF] text-white shadow-sm shadow-blue-600/25"
+                : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            <Smartphone className="h-3.5 w-3.5 shrink-0" />
+            <span>ZaloPay</span>
           </button>
 
           <button
             type="button"
             onClick={() => setMethod("cash")}
-            className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold transition-all duration-200 active:scale-[0.97] ${
+            className={`flex items-center justify-center gap-1 rounded-xl py-2 text-[11px] font-semibold transition-all duration-200 active:scale-[0.97] ${
               method === "cash"
                 ? "bg-emerald-500 text-white shadow-sm shadow-emerald-500/25"
                 : "text-slate-600 hover:text-slate-900"
             }`}
           >
-            <Banknote className="h-3.5 w-3.5" />
+            <Banknote className="h-3.5 w-3.5 shrink-0" />
             <span>Tiền mặt</span>
           </button>
         </div>
@@ -454,6 +563,21 @@ function PaymentSheetContent({
                   </div>
                 )}
 
+                {receiverIsZaloPay && (
+                  <div className="flex items-center justify-between gap-2 rounded-2xl border border-sky-200/80 bg-sky-50/75 px-3.5 py-2.5 text-xs text-slate-700">
+                    <span className="truncate">
+                      Người nhận dùng <strong>Ví ZaloPay (971101)</strong>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setMethod("zalopay")}
+                      className="shrink-0 rounded-xl bg-[#0068FF] px-2.5 py-1 text-[11px] font-semibold text-white active:scale-[0.97]"
+                    >
+                      Mở tab ZaloPay
+                    </button>
+                  </div>
+                )}
+
                 <div className="flex items-center justify-between gap-2 rounded-2xl border border-slate-200/70 bg-slate-100/80 px-3.5 py-2.5 text-xs">
                   <div className="min-w-0">
                     <p className="font-semibold text-slate-800">
@@ -471,7 +595,9 @@ function PaymentSheetContent({
                     onClick={() =>
                       copyNonBlocking(
                         toMember?.bank_account_no ?? "",
-                        "Đã copy số tài khoản",
+                        receiverIsWallet
+                          ? "Đã copy số điện thoại"
+                          : "Đã copy số tài khoản",
                       )
                     }
                     aria-label="Copy số tài khoản"
@@ -496,10 +622,10 @@ function PaymentSheetContent({
                     onQrImgError={() => setQrImgFailed(true)}
                     recipientDisplayName={toMember?.display_name}
                     bankLabel={bankLabel}
-                    receiverIsMoMo={receiverIsMoMo}
+                    receiverIsWallet={receiverIsWallet}
                     accountNo={toMember?.bank_account_no ?? ""}
                     accountName={toMember?.bank_account_name}
-                    amount={split.amount}
+                    amount={totalAmount}
                     transferDesc={transferDesc}
                     onCopyText={copyNonBlocking}
                   />
@@ -579,10 +705,10 @@ function PaymentSheetContent({
                     onQrImgError={() => setQrImgFailed(true)}
                     recipientDisplayName={toMember?.display_name}
                     bankLabel={bankLabel}
-                    receiverIsMoMo={receiverIsMoMo}
+                    receiverIsWallet={receiverIsWallet}
                     accountNo={toMember?.bank_account_no ?? ""}
                     accountName={toMember?.bank_account_name}
-                    amount={split.amount}
+                    amount={totalAmount}
                     transferDesc={transferDesc}
                     onCopyText={copyNonBlocking}
                   />
@@ -649,7 +775,92 @@ function PaymentSheetContent({
           </div>
         )}
 
-        {/* TAB 3: CASH */}
+        {/* TAB 3: ZALOPAY */}
+        {method === "zalopay" && (
+          <div className="space-y-3.5">
+            {hasBankOrWalletAccount && zaloPayLinkUrl ? (
+              <>
+                {(vietQrSvgUrl || qrValue) && (
+                  <QrInfoCard
+                    showQR={showQR}
+                    onToggleQR={() => setShowQR((prev) => !prev)}
+                    qrDisplaySrc={qrDisplaySrc}
+                    qrValue={qrValue}
+                    qrImgFailed={qrImgFailed}
+                    onQrImgError={() => setQrImgFailed(true)}
+                    recipientDisplayName={toMember?.display_name}
+                    bankLabel={bankLabel}
+                    receiverIsWallet={receiverIsWallet}
+                    accountNo={toMember?.bank_account_no ?? ""}
+                    accountName={toMember?.bank_account_name}
+                    amount={totalAmount}
+                    transferDesc={transferDesc}
+                    onCopyText={copyNonBlocking}
+                  />
+                )}
+
+                <div className="space-y-2">
+                  {renderSaveQrButton()}
+
+                  <a
+                    href={zaloPayLinkUrl}
+                    target={
+                      zaloPayLinkUrl.startsWith("http") ? "_blank" : undefined
+                    }
+                    rel="noopener noreferrer"
+                    onClick={() =>
+                      copyNonBlocking(
+                        transferDesc,
+                        `Đã copy nội dung "${transferDesc}"`,
+                      )
+                    }
+                    className={`flex w-full items-center justify-center gap-2 rounded-2xl px-4 py-3.5 text-sm font-semibold transition-all duration-200 active:scale-[0.97] ${
+                      qrSaved
+                        ? "bg-[#0068FF] text-white shadow-lg shadow-blue-600/25 ring-2 ring-sky-400/35 hover:brightness-105"
+                        : "border border-slate-200/80 bg-white/90 text-slate-700 hover:bg-white"
+                    }`}
+                  >
+                    <ExternalLink className="h-4 w-4" />
+                    Mở nhanh Ví ZaloPay
+                  </a>
+
+                  <p className="px-1 text-center text-xs leading-relaxed text-slate-500">
+                    ZaloPay hỗ trợ quét ảnh VietQR — hãy bấm Lưu ảnh QR rồi chọn
+                    Quét QR từ thư viện ảnh trong ZaloPay để tự điền đủ số tiền
+                    và nội dung.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => handleClaimPayment("zalopay")}
+                  className="flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald-500 px-4 py-3 text-sm font-semibold text-white shadow-md shadow-emerald-500/20 transition-all duration-200 hover:bg-emerald-600 active:scale-[0.97] disabled:opacity-60"
+                >
+                  {submitting ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Đang gửi xác nhận...
+                    </>
+                  ) : (
+                    "Tôi đã chuyển qua ZaloPay"
+                  )}
+                </button>
+              </>
+            ) : (
+              <div className="flex items-start gap-2.5 rounded-2xl border border-amber-200/80 bg-amber-50/80 p-3.5 text-xs text-amber-800">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                <p>
+                  <strong>{toMember?.display_name ?? "Người nhận"}</strong> chưa
+                  cài số ZaloPay hoặc STK ngân hàng trong mục{" "}
+                  <strong>Phòng</strong>.
+                </p>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB 4: CASH */}
         {method === "cash" && (
           <div className="space-y-4">
             <div className="rounded-2xl border border-emerald-200/70 bg-emerald-50/70 p-4 text-center">
@@ -658,8 +869,13 @@ function PaymentSheetContent({
                 Đưa tận tay cho {toMember?.display_name ?? "người ứng tiền"}
               </p>
               <p className="mt-1 text-2xl font-bold text-emerald-700 tabular-nums">
-                {formatVND(split.amount)}
+                {formatVND(totalAmount)}
               </p>
+              {isBatch && (
+                <p className="mt-1 text-xs text-slate-500">
+                  Thanh toán gộp {splits.length} khoản bằng tiền mặt
+                </p>
+              )}
             </div>
 
             <button
