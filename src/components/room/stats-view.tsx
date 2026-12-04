@@ -1,43 +1,38 @@
 "use client";
 
 import { useRoomData } from "@/components/room-data-provider";
+import {
+  CategoryDetailSheet,
+  ExpenseGroupIcon,
+} from "@/components/room/category-detail-sheet";
 import { useIsClient } from "@/hooks";
+import { classifyExpenseGroup } from "@/lib/categories";
 import { formatCompactVND, formatVND } from "@/lib/format";
 import {
   computeMonthlyStats,
   getMonthKey,
   groupExpensesByMonth,
   shiftMonth,
-  type ExpenseCategoryKey,
 } from "@/lib/settlement";
-import type { YearMonth } from "@/types";
+import type { ExpenseGroupId, YearMonth } from "@/types";
 import {
   Calendar,
   ChevronLeft,
   ChevronRight,
-  Package,
   Plus,
-  ShoppingBag,
-  ShoppingBasket,
   TrendingDown,
   TrendingUp,
   Users,
-  Zap,
 } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
-
-function CategoryIcon({ category }: { category: ExpenseCategoryKey }) {
-  if (category === "food") return <ShoppingBasket className="h-4 w-4" />;
-  if (category === "utilities") return <Zap className="h-4 w-4" />;
-  if (category === "supermarket") return <ShoppingBag className="h-4 w-4" />;
-  return <Package className="h-4 w-4" />;
-}
 
 export function StatsView() {
   const isClient = useIsClient();
   const { room, members, currentMember, expenses } = useRoomData();
   const [selected, setSelected] = useState<YearMonth | null>(null);
+  const [selectedGroupId, setSelectedGroupId] =
+    useState<ExpenseGroupId | null>(null);
 
   const nowInfo = useMemo(() => {
     if (!isClient) return null;
@@ -120,6 +115,22 @@ export function StatsView() {
     const maxVal = Math.max(...bars.map((b) => b.total), 1);
     return { bars, maxVal };
   }, [currentYM, expensesByMonth]);
+
+  const selectedGroupStat = useMemo(
+    () => categoryStats.find((c) => c.id === selectedGroupId) ?? null,
+    [categoryStats, selectedGroupId],
+  );
+
+  const selectedGroupExpenses = useMemo(() => {
+    if (!selectedGroupId) return [];
+    return activeExpenses
+      .filter((exp) => classifyExpenseGroup(exp) === selectedGroupId)
+      .sort((a, b) => {
+        const tA = new Date(a.spent_at || a.created_at).getTime();
+        const tB = new Date(b.spent_at || b.created_at).getTime();
+        return tB - tA;
+      });
+  }, [activeExpenses, selectedGroupId]);
 
   return (
     <div className="space-y-4 px-4 pt-5 pb-4">
@@ -314,32 +325,49 @@ export function StatsView() {
             </div>
           </section>
 
-          {/* Category Breakdown */}
+          {/* Interactive Category Breakdown */}
           <section className="glass-card p-5">
-            <h2 className="mb-3.5 text-sm font-bold text-slate-900">
-              Phân bổ theo nhóm chi tiêu
-            </h2>
-            <div className="space-y-3.5">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <h2 className="text-sm font-bold text-slate-900">
+                Phân bổ theo nhóm chi tiêu
+              </h2>
+              <span className="text-[11px] text-slate-400">
+                Chạm nhóm để xem
+              </span>
+            </div>
+
+            <div className="space-y-2">
               {categoryStats.map((cat) => (
-                <div key={cat.key}>
-                  <div className="mb-1.5 flex items-center justify-between text-xs">
-                    <div className="flex items-center gap-2">
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => setSelectedGroupId(cat.id)}
+                  className="-mx-2 flex w-[calc(100%+16px)] flex-col rounded-2xl p-2 text-left transition-all duration-150 hover:bg-white/60 active:scale-[0.98]"
+                >
+                  <div className="mb-1.5 flex w-full items-center justify-between gap-2 text-xs">
+                    <div className="flex min-w-0 items-center gap-2">
                       <span
-                        className={`flex h-7 w-7 items-center justify-center rounded-xl ${cat.bgClass} ${cat.colorClass}`}
+                        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-xl ${cat.bgClass} ${cat.colorClass}`}
                       >
-                        <CategoryIcon category={cat.key} />
+                        <ExpenseGroupIcon groupId={cat.id} />
                       </span>
-                      <span className="font-semibold text-slate-800">
-                        {cat.label}
-                      </span>
+                      <div className="min-w-0">
+                        <span className="font-semibold text-slate-800">
+                          {cat.label}
+                        </span>
+                        <span className="ml-1 text-[11px] font-medium text-slate-400 tabular-nums">
+                          · {cat.count} khoản
+                        </span>
+                      </div>
                     </div>
-                    <div className="text-right tabular-nums">
+                    <div className="flex shrink-0 items-center gap-1 text-right tabular-nums">
                       <span className="font-bold text-slate-900">
                         {formatVND(cat.amount)}
                       </span>
-                      <span className="ml-1.5 text-[11px] font-medium text-slate-400">
+                      <span className="text-[11px] font-medium text-slate-400">
                         ({cat.pct}%)
                       </span>
+                      <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
                     </div>
                   </div>
                   <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200/70">
@@ -348,7 +376,7 @@ export function StatsView() {
                       style={{ width: `${cat.pct}%` }}
                     />
                   </div>
-                </div>
+                </button>
               ))}
             </div>
           </section>
@@ -397,6 +425,15 @@ export function StatsView() {
           </section>
         </>
       )}
+
+      <CategoryDetailSheet
+        group={selectedGroupStat}
+        expenses={selectedGroupExpenses}
+        members={members}
+        currentMemberId={currentMember.id}
+        monthLabel={`Tháng ${activeYM.month}/${activeYM.year}`}
+        onClose={() => setSelectedGroupId(null)}
+      />
     </div>
   );
 }

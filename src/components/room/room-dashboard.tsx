@@ -4,8 +4,8 @@ import { ExpenseDetailModal } from "@/components/expense/expense-detail-modal";
 import { ExpenseSheet } from "@/components/expense/expense-sheet";
 import { PaymentSheet } from "@/components/payment/payment-sheet";
 import { useRoomData } from "@/components/room-data-provider";
-import { useIsClient } from "@/hooks";
 import { RoomSwitcherSheet } from "@/components/room-switcher-sheet";
+import { useIsClient } from "@/hooks";
 import {
   formatPaymentMethod,
   formatShortDateTime,
@@ -31,12 +31,14 @@ import type {
 import {
   BarChart3,
   Bell,
+  Check,
   CheckCircle2,
   ChevronDown,
   Clock,
   Loader2,
   Plus,
   ReceiptText,
+  RotateCcw,
   TrendingDown,
   TrendingUp,
   X,
@@ -71,6 +73,7 @@ function getSplitTag(
 }
 
 export function RoomDashboard() {
+  const isClient = useIsClient();
   const {
     room,
     myRooms,
@@ -80,10 +83,10 @@ export function RoomDashboard() {
     pushEnabled,
     setPushEnabled,
     optimisticUpdateSplitStatus,
+    optimisticBatchUpdateSplitStatus,
     optimisticDeleteExpense,
   } = useRoomData();
 
-  const isClient = useIsClient();
   const [sheetOpen, setSheetOpen] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [promptDismissed, setPromptDismissed] = useState(false);
@@ -98,7 +101,16 @@ export function RoomDashboard() {
   const [auditLogs, setAuditLogs] = useState<ExpenseAuditLog[]>([]);
   const [loadingLogs, setLoadingLogs] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
-  const [actionSplitId, setActionSplitId] = useState<string | null>(null);
+  const [busySplitAction, setBusySplitAction] = useState<{
+    splitId: string;
+    type: "confirm" | "reset";
+  } | null>(null);
+  const [busyBatchExpenseId, setBusyBatchExpenseId] = useState<string | null>(
+    null,
+  );
+  const [expandedApproveIds, setExpandedApproveIds] = useState<
+    Record<string, boolean>
+  >({});
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const auditRequestIdRef = useRef(0);
@@ -140,6 +152,8 @@ export function RoomDashboard() {
 
   const myBalance = balancesByMember.get(currentMember.id) ?? 0;
   const isPositive = myBalance >= 0;
+  const isAnySplitActionBusy =
+    busySplitAction !== null || busyBatchExpenseId !== null;
 
   async function handleOpenExpense(expense: ExpenseItem) {
     const reqId = ++auditRequestIdRef.current;
@@ -181,14 +195,35 @@ export function RoomDashboard() {
     split: ExpenseSplit,
     action: "confirm" | "reset",
   ) {
-    if (actionSplitId) return;
-    setActionSplitId(split.id);
+    if (isAnySplitActionBusy) return;
+    setBusySplitAction({ splitId: split.id, type: action });
     await optimisticUpdateSplitStatus(
       split.id,
       action,
-      split.payment_method ?? "cash",
+      action === "reset" ? null : (split.payment_method ?? "cash"),
     );
-    setActionSplitId(null);
+    setBusySplitAction(null);
+  }
+
+  async function handleBatchConfirmExpense(
+    expenseId: string,
+    claimedSplits: ExpenseSplit[],
+  ) {
+    if (isAnySplitActionBusy || claimedSplits.length === 0) return;
+    setBusyBatchExpenseId(expenseId);
+    await optimisticBatchUpdateSplitStatus({
+      splitIds: claimedSplits.map((s) => s.id),
+      action: "confirm",
+      paymentMethod: null,
+    });
+    setBusyBatchExpenseId(null);
+  }
+
+  function toggleExpenseApproveExpand(expenseId: string) {
+    setExpandedApproveIds((prev) => ({
+      ...prev,
+      [expenseId]: !prev[expenseId],
+    }));
   }
 
   return (
@@ -205,11 +240,11 @@ export function RoomDashboard() {
               {room.name}
             </h1>
             {myRooms.length > 1 && (
-              <span className="shrink-0 rounded-full bg-[#007AFF]/12 px-1.5 py-0.5 text-[10px] font-bold text-[#007AFF] tabular-nums">
+              <span className="shrink-0 rounded-full bg-slate-900/6 px-1.5 py-0.5 text-[10px] font-bold text-slate-700 ring-1 ring-slate-900/10 tabular-nums">
                 {myRooms.length}
               </span>
             )}
-            <ChevronDown className="h-4 w-4 shrink-0 text-slate-500 transition-transform group-hover:text-[#007AFF]" />
+            <ChevronDown className="h-4 w-4 shrink-0 text-slate-500 transition-transform group-hover:text-sky-600" />
           </button>
           <p className="text-xs text-slate-500">
             {members.filter((m) => !m.left_at).length} thành viên • Sổ chợ trực
@@ -219,7 +254,7 @@ export function RoomDashboard() {
         {currentMonthLabel && (
           <Link
             href={`/room/${room.id}/stats`}
-            className="liquid-glass-pill inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold text-[#007AFF] transition-all duration-200 hover:bg-white active:scale-[0.97]"
+            className="liquid-glass-pill inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold text-sky-600 transition-all duration-200 hover:bg-white active:scale-[0.97]"
           >
             <BarChart3 className="h-3.5 w-3.5" />
             <span>{currentMonthLabel}</span>
@@ -231,7 +266,7 @@ export function RoomDashboard() {
       {showPushPrompt && (
         <div className="glass-card mb-4 flex items-center justify-between gap-3 border-sky-200/80 bg-sky-50/75 px-4 py-3">
           <div className="flex min-w-0 items-center gap-2.5">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#007AFF]/15 text-[#007AFF]">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-sky-500/15 text-sky-600">
               <Bell className="h-4 w-4" />
             </div>
             <p className="text-xs font-medium text-slate-700">
@@ -254,7 +289,7 @@ export function RoomDashboard() {
                   setPromptDismissed(true);
                 }
               }}
-              className="rounded-xl bg-[#007AFF] px-3 py-1.5 text-xs font-semibold text-white shadow-xs active:scale-[0.97] disabled:opacity-60"
+              className="rounded-xl bg-linear-to-r from-blue-600 via-indigo-600 to-violet-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm shadow-indigo-500/20 active:scale-[0.97] disabled:opacity-60"
             >
               {enablingPush ? "..." : "Bật ngay"}
             </button>
@@ -273,19 +308,19 @@ export function RoomDashboard() {
         </div>
       )}
 
-      {/* iOS Liquid Glass Balance Banner */}
+      {/* Fintech Liquid Glass Balance Banner */}
       <section
         className={`glass-card mb-5 p-5 ${
-          isPositive ? "bg-emerald-500/10" : "bg-orange-500/10"
+          isPositive ? "bg-teal-500/8" : "bg-rose-500/8"
         }`}
       >
         <div className="flex items-start justify-between">
           <div>
             <span
-              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ${
                 isPositive
-                  ? "bg-emerald-500/15 text-emerald-700"
-                  : "bg-orange-500/15 text-orange-600"
+                  ? "bg-teal-500/12 text-teal-700 ring-teal-500/20"
+                  : "bg-rose-500/12 text-rose-700 ring-rose-500/20"
               }`}
             >
               {isPositive ? (
@@ -297,7 +332,7 @@ export function RoomDashboard() {
             </span>
             <p
               className={`mt-1.5 text-3xl font-bold tracking-tight tabular-nums ${
-                isPositive ? "text-emerald-600" : "text-orange-500"
+                isPositive ? "text-teal-600" : "text-rose-600"
               }`}
             >
               {isPositive && myBalance > 0 ? "+" : ""}
@@ -305,7 +340,7 @@ export function RoomDashboard() {
             </p>
           </div>
 
-          <div className="rounded-2xl border border-white/80 bg-white/60 px-3 py-2 text-right backdrop-blur-md">
+          <div className="rounded-2xl border border-white/80 bg-white/65 px-3 py-2 text-right backdrop-blur-md">
             <p className="text-[11px] font-medium text-slate-500">
               Tổng chi kỳ này
             </p>
@@ -317,7 +352,7 @@ export function RoomDashboard() {
 
         {/* Compact Roommate Balances */}
         {members.length > 1 && (
-          <div className="mt-4 flex flex-wrap gap-1.5 border-t border-white/60 pt-3">
+          <div className="mt-4 flex flex-wrap gap-1.5 border-t border-slate-200/60 pt-3">
             {members
               .filter((m) => {
                 if (m.id === currentMember.id) return false;
@@ -329,7 +364,7 @@ export function RoomDashboard() {
                 return (
                   <div
                     key={m.id}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200/70 bg-white/75 px-2.5 py-1 text-xs"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-white/80 bg-white/75 px-2.5 py-1 text-xs shadow-2xs"
                   >
                     <span className="font-medium text-slate-600">
                       {m.display_name}
@@ -337,7 +372,7 @@ export function RoomDashboard() {
                     </span>
                     <span
                       className={`font-bold tabular-nums ${
-                        bal >= 0 ? "text-emerald-600" : "text-orange-500"
+                        bal >= 0 ? "text-teal-600" : "text-rose-600"
                       }`}
                     >
                       {bal > 0 ? "+" : ""}
@@ -360,7 +395,7 @@ export function RoomDashboard() {
 
         {unsettledExpenses.length === 0 ? (
           <div className="glass-card flex flex-col items-center justify-center px-5 py-10 text-center">
-            <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-sky-500/10 text-[#007AFF]">
+            <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-sky-500/10 text-sky-600">
               <ReceiptText className="h-6 w-6" />
             </div>
             <p className="text-sm font-semibold text-slate-800">
@@ -394,6 +429,13 @@ export function RoomDashboard() {
               const claimedSplits = isMyExpense
                 ? expense.splits.filter((s) => s.status === "claimed")
                 : [];
+              const isExpanded = Boolean(expandedApproveIds[expense.id]);
+              const isBatchBusy = busyBatchExpenseId === expense.id;
+              const hasBottomAction =
+                (!isMyExpense &&
+                  (mySplit?.status === "unpaid" ||
+                    mySplit?.status === "claimed")) ||
+                claimedSplits.length > 0;
 
               return (
                 <div
@@ -408,19 +450,19 @@ export function RoomDashboard() {
                   }}
                   className="glass-card cursor-pointer p-4 transition-all duration-200 hover:bg-white/95 active:scale-[0.98]"
                 >
-                  <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center justify-between gap-3">
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
                         <p className="truncate text-sm font-bold text-slate-900">
                           {expense.title}
                         </p>
                         {allSettled ? (
-                          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 ring-1 ring-emerald-500/20">
                             <CheckCircle2 className="h-3 w-3" />
                             Đã xong
                           </span>
                         ) : (
-                          <span className="shrink-0 rounded-full bg-slate-900/5 px-2 py-0.5 text-[10px] font-semibold text-slate-600 tabular-nums">
+                          <span className="shrink-0 rounded-full bg-sky-500/10 px-2 py-0.5 text-[10px] font-semibold text-sky-700 ring-1 ring-sky-500/20 tabular-nums">
                             Đã trả {confirmedCount}/{totalSplitsCount}
                           </span>
                         )}
@@ -431,7 +473,7 @@ export function RoomDashboard() {
                           <strong
                             className={
                               isMyExpense
-                                ? "font-semibold text-[#007AFF]"
+                                ? "font-semibold text-sky-600"
                                 : "font-medium text-slate-700"
                             }
                           >
@@ -442,7 +484,7 @@ export function RoomDashboard() {
                           trả
                         </span>
                         <span>•</span>
-                        <span className="rounded-lg bg-white/70 px-1.5 py-0.5 text-[11px] font-medium text-slate-600">
+                        <span className="rounded-lg bg-slate-100/90 px-1.5 py-0.5 text-[11px] font-medium text-slate-600 ring-1 ring-slate-200/80">
                           {splitTag}
                         </span>
                       </div>
@@ -464,62 +506,235 @@ export function RoomDashboard() {
                     </div>
                   </div>
 
-                  {/* Quick 1-Tap Pay / Confirm Actions right on the card */}
-                  {!isMyExpense && mySplit?.status === "unpaid" && (
+                  {/* Single Compact Action Strip */}
+                  {hasBottomAction && (
                     <div
-                      className="mt-3 border-t border-white/60 pt-2.5"
+                      className="mt-3 border-t border-slate-200/60 pt-3"
                       onClick={(e) => e.stopPropagation()}
                     >
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setPayContext({
-                            splits: [{ split: mySplit, expense }],
-                            toMember: payer,
-                          })
-                        }
-                        className="flex w-full items-center justify-center gap-1.5 rounded-2xl bg-linear-to-b from-[#0A84FF] to-[#0066D6] px-3 py-2 text-xs font-semibold text-white shadow-md shadow-blue-500/20 transition-all duration-200 hover:brightness-105 active:scale-[0.97]"
-                      >
-                        Trả {formatVND(mySplit.amount)}
-                      </button>
-                    </div>
-                  )}
+                      {!isMyExpense && mySplit?.status === "unpaid" && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPayContext({
+                              splits: [{ split: mySplit, expense }],
+                              toMember: payer,
+                            })
+                          }
+                          className="flex w-full items-center justify-center gap-1.5 rounded-2xl bg-linear-to-r from-blue-600 via-indigo-600 to-violet-600 px-3 py-2 text-xs font-semibold text-white shadow-lg shadow-indigo-500/25 ring-1 ring-inset ring-white/25 transition-all hover:brightness-105 active:scale-[0.98]"
+                        >
+                          Trả {formatVND(mySplit.amount)}
+                        </button>
+                      )}
 
-                  {!isMyExpense && mySplit?.status === "claimed" && (
-                    <div className="mt-2.5 border-t border-white/60 pt-2 text-xs font-medium text-amber-600">
-                      Đang chờ {payer?.display_name ?? "người ứng"} xác nhận (
-                      {formatPaymentMethod(mySplit.payment_method)})
-                    </div>
-                  )}
+                      {!isMyExpense && mySplit?.status === "claimed" && (
+                        <div className="flex items-center gap-2 rounded-2xl bg-amber-500/12 px-3 py-2 text-xs font-medium text-amber-700 ring-1 ring-amber-500/20">
+                          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />
+                          <span className="truncate">
+                            Đang chờ {payer?.display_name ?? "người ứng"} xác
+                            nhận ({formatPaymentMethod(mySplit.payment_method)})
+                          </span>
+                        </div>
+                      )}
 
-                  {claimedSplits.length > 0 && (
-                    <div
-                      className="mt-3 space-y-1.5 border-t border-white/60 pt-2.5"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      {claimedSplits.map((cs) => {
-                        const sender = memberMap.get(cs.member_id);
-                        return (
-                          <button
-                            key={cs.id}
-                            type="button"
-                            disabled={actionSplitId === cs.id}
-                            onClick={() => handleSplitAction(cs, "confirm")}
-                            className="flex w-full items-center justify-center gap-1.5 rounded-2xl bg-emerald-500 px-3 py-2 text-xs font-semibold text-white shadow-sm shadow-emerald-500/20 transition-all duration-200 hover:bg-emerald-600 active:scale-[0.97] disabled:opacity-60"
-                          >
-                            {actionSplitId === cs.id ? (
-                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            ) : (
-                              <CheckCircle2 className="h-3.5 w-3.5" />
-                            )}
-                            <span>
-                              Xác nhận đã nhận từ{" "}
-                              {sender?.display_name ?? "bạn"} (
-                              {formatPaymentMethod(cs.payment_method)})
-                            </span>
-                          </button>
-                        );
-                      })}
+                      {/* Claimed splits count === 1 -> 1 compact row with 2 round icon buttons */}
+                      {claimedSplits.length === 1 &&
+                        (() => {
+                          const cs = claimedSplits[0];
+                          const sender = memberMap.get(cs.member_id);
+                          const isConfirmBusy =
+                            busySplitAction?.splitId === cs.id &&
+                            busySplitAction.type === "confirm";
+                          const isResetBusy =
+                            busySplitAction?.splitId === cs.id &&
+                            busySplitAction.type === "reset";
+
+                          return (
+                            <div className="flex items-center justify-between gap-2 rounded-2xl bg-amber-500/[0.07] px-3 py-2 ring-1 ring-amber-500/15">
+                              <div className="flex min-w-0 items-center gap-2">
+                                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />
+                                <p className="truncate text-xs font-medium text-slate-800">
+                                  <strong>
+                                    {sender?.display_name ?? "Thành viên"}
+                                  </strong>{" "}
+                                  đã báo chuyển
+                                </p>
+                                <span className="shrink-0 rounded-full bg-white/85 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 ring-1 ring-amber-500/15">
+                                  {formatPaymentMethod(cs.payment_method)}
+                                </span>
+                              </div>
+
+                              <div className="flex shrink-0 items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  aria-label="Xác nhận đã nhận"
+                                  title="Đã nhận"
+                                  disabled={isAnySplitActionBusy}
+                                  onClick={() => handleSplitAction(cs, "confirm")}
+                                  className="flex h-8 w-8 items-center justify-center rounded-full bg-emerald-500/12 text-emerald-600 ring-1 ring-emerald-500/25 transition-all hover:bg-emerald-500 hover:text-white active:scale-90 disabled:opacity-50"
+                                >
+                                  {isConfirmBusy ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                  ) : (
+                                    <Check
+                                      className="h-3.5 w-3.5"
+                                      strokeWidth={2.5}
+                                    />
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label="Báo chưa nhận được tiền"
+                                  title="Chưa nhận"
+                                  disabled={isAnySplitActionBusy}
+                                  onClick={() => handleSplitAction(cs, "reset")}
+                                  className="flex h-8 w-8 items-center justify-center rounded-full bg-rose-500/10 text-rose-600 ring-1 ring-rose-500/20 transition-all hover:bg-rose-500 hover:text-white active:scale-90 disabled:opacity-50"
+                                >
+                                  {isResetBusy ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                  ) : (
+                                    <RotateCcw
+                                      className="h-3.5 w-3.5"
+                                      strokeWidth={2.25}
+                                    />
+                                  )}
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })()}
+
+                      {/* Claimed splits count >= 2 -> single summary strip + optional expandable list */}
+                      {claimedSplits.length >= 2 && (
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between gap-2 rounded-2xl bg-amber-50/75 px-3 py-2 ring-1 ring-amber-200/70">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                toggleExpenseApproveExpand(expense.id)
+                              }
+                              className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                            >
+                              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />
+                              <div className="min-w-0">
+                                <p className="truncate text-xs font-bold text-slate-900">
+                                  {claimedSplits.length} người chờ duyệt
+                                </p>
+                                <p className="truncate text-[11px] text-slate-500">
+                                  {claimedSplits
+                                    .map(
+                                      (cs) =>
+                                        memberMap.get(cs.member_id)
+                                          ?.display_name ?? "Bạn",
+                                    )
+                                    .join(", ")}
+                                </p>
+                              </div>
+                              <ChevronDown
+                                className={`h-3.5 w-3.5 shrink-0 text-slate-500 transition-transform duration-200 ${
+                                  isExpanded ? "rotate-180" : ""
+                                }`}
+                              />
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={isAnySplitActionBusy}
+                              onClick={() =>
+                                void handleBatchConfirmExpense(
+                                  expense.id,
+                                  claimedSplits,
+                                )
+                              }
+                              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white shadow-md shadow-slate-900/15 ring-1 ring-inset ring-white/15 transition-all hover:bg-slate-800 active:scale-[0.98] disabled:opacity-60"
+                            >
+                              {isBatchBusy ? (
+                                <Loader2 className="h-3 w-3 animate-spin text-emerald-400" />
+                              ) : (
+                                <Check
+                                  className="h-3 w-3 text-emerald-400"
+                                  strokeWidth={2.5}
+                                />
+                              )}
+                              <span>Duyệt tất cả</span>
+                            </button>
+                          </div>
+
+                          {isExpanded && (
+                            <div className="divide-y divide-slate-200/60 rounded-2xl border border-white/80 bg-white/70 px-3">
+                              {claimedSplits.map((cs) => {
+                                const sender = memberMap.get(cs.member_id);
+                                const isConfirmBusy =
+                                  busySplitAction?.splitId === cs.id &&
+                                  busySplitAction.type === "confirm";
+                                const isResetBusy =
+                                  busySplitAction?.splitId === cs.id &&
+                                  busySplitAction.type === "reset";
+
+                                return (
+                                  <div
+                                    key={cs.id}
+                                    className="flex items-center justify-between gap-2 py-2"
+                                  >
+                                    <div className="min-w-0">
+                                      <p className="truncate text-xs font-semibold text-slate-800">
+                                        {sender?.display_name ?? "Thành viên"} •{" "}
+                                        <span className="font-bold text-teal-600 tabular-nums">
+                                          +{formatVND(cs.amount)}
+                                        </span>
+                                      </p>
+                                      <p className="text-[10px] font-medium text-amber-700">
+                                        {formatPaymentMethod(cs.payment_method)}
+                                      </p>
+                                    </div>
+
+                                    <div className="flex shrink-0 items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        aria-label="Xác nhận đã nhận"
+                                        title="Đã nhận"
+                                        disabled={isAnySplitActionBusy}
+                                        onClick={() =>
+                                          handleSplitAction(cs, "confirm")
+                                        }
+                                        className="flex h-8 w-8 items-center justify-center rounded-full bg-emerald-500/12 text-emerald-600 ring-1 ring-emerald-500/25 transition-all hover:bg-emerald-500 hover:text-white active:scale-90 disabled:opacity-50"
+                                      >
+                                        {isConfirmBusy ? (
+                                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                        ) : (
+                                          <Check
+                                            className="h-3.5 w-3.5"
+                                            strokeWidth={2.5}
+                                          />
+                                        )}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        aria-label="Báo chưa nhận được tiền"
+                                        title="Chưa nhận"
+                                        disabled={isAnySplitActionBusy}
+                                        onClick={() =>
+                                          handleSplitAction(cs, "reset")
+                                        }
+                                        className="flex h-8 w-8 items-center justify-center rounded-full bg-rose-500/10 text-rose-600 ring-1 ring-rose-500/20 transition-all hover:bg-rose-500 hover:text-white active:scale-90 disabled:opacity-50"
+                                      >
+                                        {isResetBusy ? (
+                                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                        ) : (
+                                          <RotateCcw
+                                            className="h-3.5 w-3.5"
+                                            strokeWidth={2.25}
+                                          />
+                                        )}
+                                      </button>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -534,7 +749,7 @@ export function RoomDashboard() {
         <button
           type="button"
           onClick={() => setSheetOpen(true)}
-          className="pointer-events-auto flex items-center gap-2 rounded-full bg-linear-to-b from-[#0A84FF] to-[#0066D6] px-4 py-3 text-sm font-semibold text-white shadow-xl shadow-blue-500/30 transition-all duration-200 hover:brightness-105 active:scale-[0.97]"
+          className="pointer-events-auto flex items-center gap-2 rounded-full bg-linear-to-r from-blue-600 via-indigo-600 to-violet-600 px-4 py-3 text-sm font-semibold text-white shadow-lg shadow-indigo-500/30 ring-1 ring-inset ring-white/25 transition-all duration-200 hover:brightness-105 active:scale-[0.98]"
         >
           <Plus className="h-5 w-5 stroke-[2.5]" />
           <span>Thêm chi tiêu</span>
@@ -561,7 +776,7 @@ export function RoomDashboard() {
         currentMemberId={currentMember.id}
         auditLogs={auditLogs}
         loadingLogs={loadingLogs}
-        actionSplitId={actionSplitId}
+        actionSplitId={busySplitAction?.splitId ?? null}
         deletingId={deletingId}
         deleteError={deleteError}
         onClose={() => setSelectedExpense(null)}

@@ -2,6 +2,7 @@ export type SplitStatus = "unpaid" | "claimed" | "confirmed";
 export type PaymentMethod = "bank" | "momo" | "cash";
 export type PaymentUiMethod = "bank" | "momo" | "zalopay" | "cash";
 export type MemberRole = "owner" | "member";
+export type ExpenseGroupId = "food" | "supplies" | "utilities" | "other";
 
 export interface RoomInfo {
   id: string;
@@ -92,11 +93,15 @@ export interface UnpaidGroupByReceiver {
   totalAmount: number;
 }
 
-export interface ClaimedGroupByPayer {
-  payerId: string;
-  payer: RoomMember | undefined;
-  items: PaySplitItem[];
-  totalAmount: number;
+export interface ReceivableGroupByDebtor {
+  debtorId: string;
+  debtor: RoomMember | undefined;
+  claimedSplits: PaySplitItem[];
+  claimedTotal: number;
+  unpaidSplits: PaySplitItem[];
+  unpaidTotal: number;
+  allPendingSplits: PaySplitItem[];
+  pendingTotal: number;
 }
 
 export interface YearMonth {

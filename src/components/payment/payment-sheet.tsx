@@ -351,8 +351,8 @@ function PaymentSheetContent({
   function renderSaveQrButton() {
     if (!vietQrProxyUrl && !qrValue) return null;
     const baseStyle = qrSaved
-      ? "border border-emerald-200 bg-emerald-500/12 text-emerald-700 hover:bg-emerald-500/18"
-      : "bg-linear-to-b from-[#0A84FF] to-[#0066D6] text-white shadow-lg shadow-blue-500/25 hover:brightness-105";
+      ? "border border-teal-200 bg-teal-500/12 text-teal-700 hover:bg-teal-500/18"
+      : "bg-linear-to-r from-blue-600 via-indigo-600 to-violet-600 text-white shadow-lg shadow-indigo-500/25 ring-1 ring-inset ring-white/25 hover:brightness-105";
 
     return (
       <button
@@ -664,7 +664,7 @@ function PaymentSheetContent({
                   type="button"
                   disabled={submitting}
                   onClick={() => handleClaimPayment("bank")}
-                  className="flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald-500 px-4 py-3 text-sm font-semibold text-white shadow-md shadow-emerald-500/20 transition-all duration-200 hover:bg-emerald-600 active:scale-[0.97] disabled:opacity-60"
+                  className="flex w-full items-center justify-center gap-2 rounded-2xl bg-linear-to-r from-emerald-500 via-teal-500 to-cyan-600 px-4 py-3 text-sm font-semibold text-white shadow-lg shadow-teal-500/25 ring-1 ring-inset ring-white/25 transition-all hover:brightness-105 active:scale-[0.98] disabled:opacity-60"
                 >
                   {submitting ? (
                     <>
@@ -750,7 +750,7 @@ function PaymentSheetContent({
                   type="button"
                   disabled={submitting}
                   onClick={() => handleClaimPayment("momo")}
-                  className="flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald-500 px-4 py-3 text-sm font-semibold text-white shadow-md shadow-emerald-500/20 transition-all duration-200 hover:bg-emerald-600 active:scale-[0.97] disabled:opacity-60"
+                  className="flex w-full items-center justify-center gap-2 rounded-2xl bg-linear-to-r from-emerald-500 via-teal-500 to-cyan-600 px-4 py-3 text-sm font-semibold text-white shadow-lg shadow-teal-500/25 ring-1 ring-inset ring-white/25 transition-all hover:brightness-105 active:scale-[0.98] disabled:opacity-60"
                 >
                   {submitting ? (
                     <>
@@ -835,7 +835,7 @@ function PaymentSheetContent({
                   type="button"
                   disabled={submitting}
                   onClick={() => handleClaimPayment("zalopay")}
-                  className="flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald-500 px-4 py-3 text-sm font-semibold text-white shadow-md shadow-emerald-500/20 transition-all duration-200 hover:bg-emerald-600 active:scale-[0.97] disabled:opacity-60"
+                  className="flex w-full items-center justify-center gap-2 rounded-2xl bg-linear-to-r from-emerald-500 via-teal-500 to-cyan-600 px-4 py-3 text-sm font-semibold text-white shadow-lg shadow-teal-500/25 ring-1 ring-inset ring-white/25 transition-all hover:brightness-105 active:scale-[0.98] disabled:opacity-60"
                 >
                   {submitting ? (
                     <>

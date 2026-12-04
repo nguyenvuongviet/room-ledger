@@ -1,7 +1,9 @@
+import { EXPENSE_GROUPS, classifyExpenseGroup } from "@/lib/categories";
 import type {
-  ClaimedGroupByPayer,
+  ExpenseGroupId,
   ExpenseItem,
   PaySplitItem,
+  ReceivableGroupByDebtor,
   RoomMember,
   UnpaidGroupByReceiver,
   YearMonth,
@@ -22,93 +24,6 @@ export interface SettleOverviewResult {
   totalToPay: number;
   totalToCollect: number;
 }
-
-export type ExpenseCategoryKey = "food" | "utilities" | "supermarket" | "other";
-
-export interface ExpenseCategoryDef {
-  key: ExpenseCategoryKey;
-  label: string;
-  colorClass: string;
-  bgClass: string;
-  barClass: string;
-  keywords: string[];
-}
-
-export const EXPENSE_CATEGORIES: ExpenseCategoryDef[] = [
-  {
-    key: "food",
-    label: "Đi chợ & Ăn uống",
-    colorClass: "text-emerald-600",
-    bgClass: "bg-emerald-500/15",
-    barClass: "bg-emerald-500",
-    keywords: [
-      "rau",
-      "thịt",
-      "cá",
-      "trứng",
-      "gạo",
-      "cơm",
-      "đồ ăn",
-      "chợ",
-      "trái cây",
-      "bún",
-      "phở",
-      "nước uống",
-      "trà",
-      "sữa",
-      "mì",
-      "bánh",
-      "ăn",
-    ],
-  },
-  {
-    key: "utilities",
-    label: "Điện nước & Cố định",
-    colorClass: "text-[#007AFF]",
-    bgClass: "bg-sky-500/15",
-    barClass: "bg-[#007AFF]",
-    keywords: [
-      "điện",
-      "nước",
-      "mạng",
-      "wifi",
-      "rác",
-      "nhà",
-      "phòng",
-      "gas",
-      "tiền trọ",
-      "internet",
-    ],
-  },
-  {
-    key: "supermarket",
-    label: "Siêu thị & Đồ dùng",
-    colorClass: "text-amber-600",
-    bgClass: "bg-amber-500/15",
-    barClass: "bg-amber-500",
-    keywords: [
-      "siêu thị",
-      "bhx",
-      "bách hóa",
-      "kem đánh răng",
-      "xà phòng",
-      "giấy",
-      "dầu",
-      "đồ dùng",
-      "nước giặt",
-      "bột giặt",
-      "nước rửa",
-    ],
-  },
-  {
-    key: "other",
-    label: "Chi tiêu khác",
-    colorClass: "text-slate-600",
-    bgClass: "bg-slate-500/15",
-    barClass: "bg-slate-400",
-    keywords: [],
-  },
-];
 
 /**
  * Splits an integer VND amount equally among members,
@@ -271,52 +186,65 @@ export function groupUnpaidSplitsByReceiver(
 }
 
 /**
- * Groups debtor splits awaiting confirmation (`status === "claimed"`) by debtor (`split.member_id`).
+ * Groups debtor splits awaiting collection (`status === "claimed"` or `"unpaid"`)
+ * by debtor (`split.member_id`), sorting claimed-pending debtors to the top.
  */
-export function groupClaimedSplitsByPayer(
+export function groupReceivablesByDebtor(
   expenses: ExpenseItem[],
   members: RoomMember[],
   currentMemberId: string,
-): ClaimedGroupByPayer[] {
+): ReceivableGroupByDebtor[] {
   const memberMap = new Map(members.map((m) => [m.id, m]));
-  const groups = new Map<string, ClaimedGroupByPayer>();
+  const groups = new Map<string, ReceivableGroupByDebtor>();
 
   for (const expense of expenses) {
     if (expense.deleted_at || expense.paid_by !== currentMemberId) continue;
     for (const split of expense.splits) {
       if (split.member_id === currentMemberId) continue;
-      if (split.status !== "claimed") continue;
+      if (split.status !== "claimed" && split.status !== "unpaid") continue;
 
-      const payerId = split.member_id;
-      const existing = groups.get(payerId);
-      if (existing) {
-        existing.items.push({ split, expense });
-        existing.totalAmount += split.amount;
-      } else {
-        groups.set(payerId, {
-          payerId,
-          payer: memberMap.get(payerId),
-          items: [{ split, expense }],
-          totalAmount: split.amount,
-        });
+      const debtorId = split.member_id;
+      let group = groups.get(debtorId);
+      if (!group) {
+        group = {
+          debtorId,
+          debtor: memberMap.get(debtorId),
+          claimedSplits: [],
+          claimedTotal: 0,
+          unpaidSplits: [],
+          unpaidTotal: 0,
+          allPendingSplits: [],
+          pendingTotal: 0,
+        };
+        groups.set(debtorId, group);
       }
+
+      if (split.status === "claimed") {
+        group.claimedSplits.push({ split, expense });
+        group.claimedTotal += split.amount;
+      } else {
+        group.unpaidSplits.push({ split, expense });
+        group.unpaidTotal += split.amount;
+      }
+      group.pendingTotal += split.amount;
     }
   }
 
-  return Array.from(groups.values()).sort(
-    (a, b) => b.totalAmount - a.totalAmount,
-  );
-}
-
-export function classifyExpense(title: string): ExpenseCategoryKey {
-  const lower = title.toLowerCase();
-  for (const cat of EXPENSE_CATEGORIES) {
-    if (cat.key === "other") continue;
-    if (cat.keywords.some((kw) => lower.includes(kw))) {
-      return cat.key;
-    }
+  for (const group of groups.values()) {
+    group.allPendingSplits = [...group.claimedSplits, ...group.unpaidSplits];
   }
-  return "other";
+
+  return Array.from(groups.values()).sort((a, b) => {
+    const aHasClaimed = a.claimedSplits.length > 0 ? 1 : 0;
+    const bHasClaimed = b.claimedSplits.length > 0 ? 1 : 0;
+    if (aHasClaimed !== bHasClaimed) {
+      return bHasClaimed - aHasClaimed;
+    }
+    if (aHasClaimed && a.claimedTotal !== b.claimedTotal) {
+      return b.claimedTotal - a.claimedTotal;
+    }
+    return b.pendingTotal - a.pendingTotal;
+  });
 }
 
 export function shiftMonth(ym: YearMonth, delta: number): YearMonth {
@@ -403,19 +331,25 @@ export function computeMonthlyStats(params: {
 
   const dailyAverage = Math.round(totalRoomSpend / daysElapsed);
 
-  const catTotals = new Map<ExpenseCategoryKey, number>();
-  for (const c of EXPENSE_CATEGORIES) catTotals.set(c.key, 0);
-
-  for (const exp of activeExpenses) {
-    const cat = classifyExpense(exp.title);
-    catTotals.set(cat, (catTotals.get(cat) ?? 0) + exp.total_amount);
+  const catTotals = new Map<ExpenseGroupId, number>();
+  const catCounts = new Map<ExpenseGroupId, number>();
+  for (const g of EXPENSE_GROUPS) {
+    catTotals.set(g.id, 0);
+    catCounts.set(g.id, 0);
   }
 
-  const categoryStats = EXPENSE_CATEGORIES.map((cat) => {
-    const amount = catTotals.get(cat.key) ?? 0;
+  for (const exp of activeExpenses) {
+    const groupId = classifyExpenseGroup(exp);
+    catTotals.set(groupId, (catTotals.get(groupId) ?? 0) + exp.total_amount);
+    catCounts.set(groupId, (catCounts.get(groupId) ?? 0) + 1);
+  }
+
+  const categoryStats = EXPENSE_GROUPS.map((group) => {
+    const amount = catTotals.get(group.id) ?? 0;
+    const count = catCounts.get(group.id) ?? 0;
     const pct =
       totalRoomSpend > 0 ? Math.round((amount / totalRoomSpend) * 100) : 0;
-    return { ...cat, amount, pct };
+    return { ...group, amount, count, pct };
   }).sort((a, b) => b.amount - a.amount);
 
   const paidMap = new Map<string, number>();

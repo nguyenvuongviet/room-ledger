@@ -9,7 +9,7 @@ import {
 } from "@/lib/format";
 import {
   computeSettleOverview,
-  groupClaimedSplitsByPayer,
+  groupReceivablesByDebtor,
   groupUnpaidSplitsByReceiver,
 } from "@/lib/settlement";
 import type { ExpenseSplit, PaySplitItem, RoomMember } from "@/types";
@@ -18,15 +18,23 @@ import {
   BadgeCheck,
   Check,
   CheckCircle2,
-  Clock,
   Layers,
   Loader2,
   RotateCcw,
+  X,
 } from "lucide-react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { Suspense, useMemo, useState } from "react";
 
 type SettleTab = "pay" | "receive" | "done";
+
+interface DirectConfirmPrompt {
+  debtorId: string;
+  debtorName: string;
+  splitIds: string[];
+  totalAmount: number;
+  label: string;
+}
 
 function parseSettleTab(raw: string | null): SettleTab {
   if (raw === "receive") return "receive";
@@ -71,10 +79,13 @@ function SettleViewContent() {
   const [deselectedIds, setDeselectedIds] = useState<Record<string, boolean>>(
     {},
   );
-  const [confirmingId, setConfirmingId] = useState<string | null>(null);
-  const [confirmingGroupId, setConfirmingGroupId] = useState<string | null>(
-    null,
-  );
+  const [busyRowAction, setBusyRowAction] = useState<{
+    splitId: string;
+    type: "confirm" | "reset";
+  } | null>(null);
+  const [busyGroupKey, setBusyGroupKey] = useState<string | null>(null);
+  const [directConfirmPrompt, setDirectConfirmPrompt] =
+    useState<DirectConfirmPrompt | null>(null);
   const [batchError, setBatchError] = useState<string | null>(null);
 
   const memberMap = useMemo(() => {
@@ -101,15 +112,12 @@ function SettleViewContent() {
     [toPayItems],
   );
 
-  const claimedGroups = useMemo(
-    () => groupClaimedSplitsByPayer(expenses, members, currentMember.id),
+  const receivableGroups = useMemo(
+    () => groupReceivablesByDebtor(expenses, members, currentMember.id),
     [expenses, members, currentMember.id],
   );
 
-  const unpaidToCollectItems = useMemo(
-    () => toCollectItems.filter(({ split }) => split.status === "unpaid"),
-    [toCollectItems],
-  );
+  const isAnyActionBusy = busyRowAction !== null || busyGroupKey !== null;
 
   function toggleSplitSelection(splitId: string) {
     setDeselectedIds((prev) => ({
@@ -118,47 +126,50 @@ function SettleViewContent() {
     }));
   }
 
-  async function handleConfirmReceived(split: ExpenseSplit) {
-    if (confirmingId || confirmingGroupId) return;
+  async function handleConfirmSingle(split: ExpenseSplit) {
+    if (isAnyActionBusy) return;
     setBatchError(null);
-    setConfirmingId(split.id);
+    setBusyRowAction({ splitId: split.id, type: "confirm" });
     const { error } = await optimisticUpdateSplitStatus(
       split.id,
       "confirm",
       split.payment_method ?? "cash",
     );
     if (error) setBatchError(error);
-    setConfirmingId(null);
+    setBusyRowAction(null);
   }
 
   async function handleResetClaimed(split: ExpenseSplit) {
-    if (confirmingId || confirmingGroupId) return;
+    if (isAnyActionBusy) return;
     setBatchError(null);
-    setConfirmingId(split.id);
+    setBusyRowAction({ splitId: split.id, type: "reset" });
     const { error } = await optimisticUpdateSplitStatus(split.id, "reset", null);
     if (error) setBatchError(error);
-    setConfirmingId(null);
+    setBusyRowAction(null);
   }
 
-  async function handleConfirmGroup(
-    payerId: string,
-    items: PaySplitItem[],
+  async function handleBatchConfirm(
+    groupKey: string,
+    debtorId: string,
+    splitIds: string[],
+    fallbackMethod: "cash" | null = null,
   ) {
-    if (confirmingGroupId || confirmingId || items.length === 0) return;
+    if (isAnyActionBusy || splitIds.length === 0) return;
     setBatchError(null);
-    setConfirmingGroupId(payerId);
+    setBusyGroupKey(groupKey);
 
     const { error } = await optimisticBatchUpdateSplitStatus({
-      splitIds: items.map((i) => i.split.id),
+      splitIds,
       action: "confirm",
-      paymentMethod: items[0].split.payment_method ?? "cash",
-      counterpartMemberId: payerId,
+      paymentMethod: fallbackMethod,
+      counterpartMemberId: debtorId,
     });
 
     if (error) {
       setBatchError(error);
     }
-    setConfirmingGroupId(null);
+    setBusyGroupKey(null);
+    setDirectConfirmPrompt(null);
   }
 
   return (
@@ -179,7 +190,7 @@ function SettleViewContent() {
           <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
             Bạn cần trả
           </p>
-          <p className="mt-1 text-xl font-bold text-orange-500 tabular-nums">
+          <p className="mt-1 text-xl font-bold text-rose-600 tabular-nums">
             {formatVND(totalToPay)}
           </p>
           <p className="mt-0.5 text-[11px] text-slate-400">
@@ -191,7 +202,7 @@ function SettleViewContent() {
           <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
             Bạn chờ thu
           </p>
-          <p className="mt-1 text-xl font-bold text-emerald-600 tabular-nums">
+          <p className="mt-1 text-xl font-bold text-teal-600 tabular-nums">
             {formatVND(totalToCollect)}
           </p>
           <p className="mt-0.5 text-[11px] text-slate-400">
@@ -207,7 +218,7 @@ function SettleViewContent() {
           onClick={() => handleSelectTab("pay")}
           className={`rounded-full py-2 text-xs font-semibold transition-all duration-200 active:scale-[0.97] ${
             tab === "pay"
-              ? "bg-linear-to-b from-[#0A84FF] to-[#0066D6] text-white shadow-sm shadow-blue-500/25"
+              ? "bg-linear-to-r from-blue-600 via-indigo-600 to-violet-600 text-white shadow-md shadow-indigo-500/25 ring-1 ring-inset ring-white/25"
               : "text-slate-600 hover:text-slate-900"
           }`}
         >
@@ -218,7 +229,7 @@ function SettleViewContent() {
           onClick={() => handleSelectTab("receive")}
           className={`rounded-full py-2 text-xs font-semibold transition-all duration-200 active:scale-[0.97] ${
             tab === "receive"
-              ? "bg-linear-to-b from-[#0A84FF] to-[#0066D6] text-white shadow-sm shadow-blue-500/25"
+              ? "bg-linear-to-r from-blue-600 via-indigo-600 to-violet-600 text-white shadow-md shadow-indigo-500/25 ring-1 ring-inset ring-white/25"
               : "text-slate-600 hover:text-slate-900"
           }`}
         >
@@ -229,7 +240,7 @@ function SettleViewContent() {
           onClick={() => handleSelectTab("done")}
           className={`rounded-full py-2 text-xs font-semibold transition-all duration-200 active:scale-[0.97] ${
             tab === "done"
-              ? "bg-linear-to-b from-[#0A84FF] to-[#0066D6] text-white shadow-sm shadow-blue-500/25"
+              ? "bg-linear-to-r from-blue-600 via-indigo-600 to-violet-600 text-white shadow-md shadow-indigo-500/25 ring-1 ring-inset ring-white/25"
               : "text-slate-600 hover:text-slate-900"
           }`}
         >
@@ -238,7 +249,7 @@ function SettleViewContent() {
       </div>
 
       {batchError && (
-        <div className="rounded-2xl border border-orange-200 bg-orange-50/90 px-3.5 py-2.5 text-xs font-medium text-orange-700">
+        <div className="rounded-2xl border border-rose-200 bg-rose-50/90 px-3.5 py-2.5 text-xs font-medium text-rose-700">
           {batchError}
         </div>
       )}
@@ -248,7 +259,7 @@ function SettleViewContent() {
         <div className="space-y-3">
           {toPayItems.length === 0 ? (
             <div className="glass-card flex flex-col items-center px-5 py-10 text-center">
-              <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-500/15 text-emerald-600">
+              <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-teal-500/15 text-teal-600">
                 <BadgeCheck className="h-6 w-6" />
               </div>
               <p className="text-sm font-semibold text-slate-800">
@@ -276,7 +287,7 @@ function SettleViewContent() {
                           </p>
                           <p className="mt-0.5 flex items-center gap-1 text-xs text-slate-500">
                             <span>Trả cho</span>
-                            <ArrowRight className="h-3 w-3 text-[#007AFF]" />
+                            <ArrowRight className="h-3 w-3 text-sky-600" />
                             <strong className="font-semibold text-slate-800">
                               {receiverName}
                               {group.receiver?.left_at ? " (Đã rời)" : ""}
@@ -290,7 +301,7 @@ function SettleViewContent() {
                           </p>
                         </div>
 
-                        <p className="shrink-0 text-base font-bold text-orange-500 tabular-nums">
+                        <p className="shrink-0 text-base font-bold text-rose-600 tabular-nums">
                           {formatVND(singleItem.split.amount)}
                         </p>
                       </div>
@@ -303,7 +314,7 @@ function SettleViewContent() {
                             toMember: group.receiver,
                           })
                         }
-                        className="mt-3 flex w-full items-center justify-center rounded-2xl bg-linear-to-b from-[#0A84FF] to-[#0066D6] px-4 py-2.5 text-xs font-semibold text-white shadow-md shadow-blue-500/20 transition-all duration-200 hover:brightness-105 active:scale-[0.97]"
+                        className="mt-3 flex w-full items-center justify-center rounded-2xl bg-linear-to-r from-blue-600 via-indigo-600 to-violet-600 px-4 py-2.5 text-xs font-semibold text-white shadow-lg shadow-indigo-500/25 ring-1 ring-inset ring-white/25 transition-all hover:brightness-105 active:scale-[0.98]"
                       >
                         Trả ngay {formatVND(singleItem.split.amount)}
                       </button>
@@ -323,15 +334,14 @@ function SettleViewContent() {
 
                 return (
                   <div key={group.receiverId} className="glass-card p-4">
-                    {/* Receiver Group Header */}
-                    <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center justify-between gap-3">
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5">
                           <p className="truncate text-sm font-bold text-slate-900">
                             Trả cho {receiverName}
                             {group.receiver?.left_at ? " (Đã rời)" : ""}
                           </p>
-                          <span className="shrink-0 rounded-full bg-sky-500/12 px-2 py-0.5 text-[10px] font-bold text-[#0066D6] tabular-nums">
+                          <span className="shrink-0 rounded-full bg-slate-900/6 px-2 py-0.5 text-[10px] font-bold text-slate-700 ring-1 ring-slate-900/10 tabular-nums">
                             {group.items.length} khoản
                           </span>
                         </div>
@@ -340,12 +350,11 @@ function SettleViewContent() {
                         </p>
                       </div>
 
-                      <p className="shrink-0 text-lg font-bold text-orange-500 tabular-nums">
+                      <p className="shrink-0 text-lg font-bold text-rose-600 tabular-nums">
                         {formatVND(group.totalAmount)}
                       </p>
                     </div>
 
-                    {/* Batch Pay Primary Button */}
                     <button
                       type="button"
                       disabled={selectedItems.length === 0}
@@ -355,7 +364,7 @@ function SettleViewContent() {
                           toMember: group.receiver,
                         })
                       }
-                      className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-2xl bg-linear-to-b from-[#0A84FF] to-[#0066D6] px-4 py-2.5 text-xs font-semibold text-white shadow-md shadow-blue-500/25 transition-all duration-200 hover:brightness-105 active:scale-[0.97] disabled:cursor-not-allowed disabled:bg-slate-200 disabled:bg-none disabled:text-slate-400 disabled:shadow-none"
+                      className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-2xl bg-linear-to-r from-blue-600 via-indigo-600 to-violet-600 px-4 py-2.5 text-xs font-semibold text-white shadow-lg shadow-indigo-500/25 ring-1 ring-inset ring-white/25 transition-all hover:brightness-105 active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-slate-200 disabled:bg-none disabled:text-slate-400 disabled:shadow-none disabled:ring-0"
                     >
                       <Layers className="h-3.5 w-3.5" />
                       <span>
@@ -367,8 +376,7 @@ function SettleViewContent() {
                       </span>
                     </button>
 
-                    {/* Selectable Split Rows + Individual "Trả lẻ" */}
-                    <div className="mt-3 divide-y divide-slate-200/60 border-t border-white/60 pt-2">
+                    <div className="mt-3 divide-y divide-slate-200/60 border-t border-slate-200/60 pt-2">
                       {group.items.map((item) => {
                         const checked = !deselectedIds[item.split.id];
                         return (
@@ -384,7 +392,7 @@ function SettleViewContent() {
                               <span
                                 className={`flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-md border transition-colors ${
                                   checked
-                                    ? "border-[#007AFF] bg-[#007AFF] text-white"
+                                    ? "border-sky-600 bg-sky-600 text-white"
                                     : "border-slate-300 bg-white/80"
                                 }`}
                               >
@@ -393,7 +401,7 @@ function SettleViewContent() {
                                 )}
                               </span>
                               <div className="min-w-0">
-                                <p className="truncate text-xs font-semibold text-slate-800">
+                                <p className="truncate text-xs font-semibold text-slate-900">
                                   {item.expense.title}
                                 </p>
                                 <p className="text-[11px] text-slate-400">
@@ -417,7 +425,7 @@ function SettleViewContent() {
                                     toMember: group.receiver,
                                   })
                                 }
-                                className="rounded-lg border border-sky-200/80 bg-sky-50/90 px-2 py-1 text-[11px] font-semibold text-[#0066D6] hover:bg-sky-100 active:scale-[0.96]"
+                                className="rounded-lg bg-slate-100/90 px-2 py-1 text-[11px] font-semibold text-slate-700 ring-1 ring-slate-200/80 hover:bg-slate-200/70 active:scale-[0.96]"
                               >
                                 Trả lẻ
                               </button>
@@ -430,7 +438,6 @@ function SettleViewContent() {
                 );
               })}
 
-              {/* Claimed Items Waiting for Confirmation */}
               {claimedToPayItems.length > 0 && (
                 <div className="space-y-2.5 pt-1">
                   <p className="px-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
@@ -447,7 +454,7 @@ function SettleViewContent() {
                             </p>
                             <p className="mt-0.5 flex items-center gap-1 text-xs text-slate-500">
                               <span>Trả cho</span>
-                              <ArrowRight className="h-3 w-3 text-[#007AFF]" />
+                              <ArrowRight className="h-3 w-3 text-sky-600" />
                               <strong className="font-semibold text-slate-800">
                                 {payer?.display_name ?? "Thành viên"}
                                 {payer?.left_at ? " (Đã rời)" : ""}
@@ -459,12 +466,14 @@ function SettleViewContent() {
                           </p>
                         </div>
 
-                        <div className="mt-3 flex items-center justify-between rounded-2xl bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-700">
+                        <div className="mt-3 flex items-center justify-between rounded-2xl bg-amber-500/12 px-3 py-2 text-xs font-medium text-amber-700 ring-1 ring-amber-500/20">
                           <span className="flex items-center gap-1.5">
-                            <Clock className="h-3.5 w-3.5" />
-                            Đã báo trả (
-                            {formatPaymentMethod(item.split.payment_method)}) —
-                            chờ duyệt
+                            <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+                            <span>
+                              Đã báo trả (
+                              {formatPaymentMethod(item.split.payment_method)})
+                              — chờ duyệt
+                            </span>
                           </span>
                           <button
                             type="button"
@@ -474,7 +483,7 @@ function SettleViewContent() {
                                 toMember: payer,
                               })
                             }
-                            className="font-semibold text-[#007AFF]"
+                            className="font-semibold text-sky-600"
                           >
                             Trả lại
                           </button>
@@ -489,216 +498,205 @@ function SettleViewContent() {
         </div>
       )}
 
-      {/* TAB 2: CHỜ THU */}
+      {/* TAB 2: CHỜ THU (Gom theo từng thành viên nợ B, C...) */}
       {tab === "receive" && (
         <div className="space-y-3">
-          {toCollectItems.length === 0 ? (
+          {receivableGroups.length === 0 ? (
             <div className="glass-card flex flex-col items-center px-5 py-10 text-center">
-              <CheckCircle2 className="mb-2 h-7 w-7 text-emerald-500" />
+              <CheckCircle2 className="mb-2 h-7 w-7 text-teal-500" />
               <p className="text-sm font-semibold text-slate-800">
                 Không có khoản nào đang chờ thu
               </p>
             </div>
           ) : (
-            <>
-              {/* Claimed Groups (Prioritized for 1-Tap Batch Confirm) */}
-              {claimedGroups.map((group) => {
-                const payerName = group.payer?.display_name ?? "Thành viên";
-                const isMulti = group.items.length >= 2;
-                const isGroupConfirming = confirmingGroupId === group.payerId;
+            receivableGroups.map((group) => {
+              const debtorName = group.debtor?.display_name ?? "Thành viên";
+              const claimedGroupKey = `claimed:${group.debtorId}`;
+              const unpaidGroupKey = `unpaid:${group.debtorId}`;
+              const isClaimedBusy = busyGroupKey === claimedGroupKey;
+              const isUnpaidBusy = busyGroupKey === unpaidGroupKey;
 
-                if (!isMulti) {
-                  const singleItem = group.items[0];
-                  return (
-                    <div key={group.payerId} className="glass-card p-4">
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-bold text-slate-900">
-                            {payerName}
-                            {group.payer?.left_at ? " (Đã rời)" : ""} nợ bạn
-                          </p>
-                          <p className="mt-0.5 truncate text-xs text-slate-500">
-                            Món: {singleItem.expense.title}
-                          </p>
-                          <div className="mt-1.5">
-                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-700">
-                              <Clock className="h-3 w-3" />
-                              Đã báo trả qua{" "}
-                              {formatPaymentMethod(
-                                singleItem.split.payment_method,
-                              )}
-                            </span>
-                          </div>
-                        </div>
-
-                        <p className="shrink-0 text-base font-bold text-emerald-600 tabular-nums">
-                          +{formatVND(singleItem.split.amount)}
+              return (
+                <div key={group.debtorId} className="glass-card p-4">
+                  {/* Debtor Card Header */}
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <p className="truncate text-sm font-bold text-slate-900">
+                          {debtorName}
+                          {group.debtor?.left_at ? " (Đã rời)" : ""} nợ bạn
                         </p>
+                        <span className="rounded-full bg-slate-900/6 px-2 py-0.5 text-[10px] font-semibold text-slate-700 ring-1 ring-slate-900/10 tabular-nums">
+                          {group.allPendingSplits.length} khoản
+                        </span>
                       </div>
-
-                      <div className="mt-3 flex gap-2">
-                        <button
-                          type="button"
-                          disabled={confirmingId === singleItem.split.id}
-                          onClick={() => handleConfirmReceived(singleItem.split)}
-                          className="flex flex-1 items-center justify-center gap-1.5 rounded-2xl bg-emerald-500 px-4 py-2.5 text-xs font-semibold text-white shadow-md shadow-emerald-500/20 transition-all duration-200 hover:bg-emerald-600 active:scale-[0.97] disabled:opacity-60"
-                        >
-                          {confirmingId === singleItem.split.id ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          ) : (
-                            <CheckCircle2 className="h-3.5 w-3.5" />
-                          )}
-                          <span>Xác nhận đã nhận</span>
-                        </button>
-                        <button
-                          type="button"
-                          title="Chưa nhận / Hoàn tác về chưa trả"
-                          disabled={confirmingId === singleItem.split.id}
-                          onClick={() => handleResetClaimed(singleItem.split)}
-                          className="flex items-center justify-center gap-1 rounded-2xl border border-slate-200/80 bg-white/80 px-3 py-2.5 text-xs font-semibold text-slate-600 transition-all hover:bg-white active:scale-[0.97] disabled:opacity-60"
-                        >
-                          <RotateCcw className="h-3.5 w-3.5" />
-                          <span>Chưa nhận</span>
-                        </button>
-                      </div>
-                    </div>
-                  );
-                }
-
-                return (
-                  <div key={group.payerId} className="glass-card p-4">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <p className="truncate text-sm font-bold text-slate-900">
-                            {payerName}
-                            {group.payer?.left_at ? " (Đã rời)" : ""} đã báo
-                            chuyển
-                          </p>
-                          <span className="shrink-0 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-700 tabular-nums">
-                            {group.items.length} khoản
-                          </span>
-                        </div>
-                        <p className="mt-0.5 text-[11px] text-slate-500">
-                          Tổng số tiền chờ bạn xác nhận
-                        </p>
-                      </div>
-
-                      <p className="shrink-0 text-lg font-bold text-emerald-600 tabular-nums">
-                        +{formatVND(group.totalAmount)}
+                      <p className="mt-0.5 text-[11px] text-slate-500">
+                        {group.claimedSplits.length > 0 &&
+                        group.unpaidSplits.length > 0
+                          ? `${group.claimedSplits.length} khoản đã báo chuyển • ${group.unpaidSplits.length} chưa báo`
+                          : group.claimedSplits.length > 0
+                            ? "Đã báo chuyển — chờ bạn xác nhận"
+                            : "Chưa bấm báo trả trên app"}
                       </p>
                     </div>
 
-                    <button
-                      type="button"
-                      disabled={isGroupConfirming || confirmingId !== null}
-                      onClick={() =>
-                        handleConfirmGroup(group.payerId, group.items)
-                      }
-                      className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-2xl bg-emerald-500 px-4 py-2.5 text-xs font-semibold text-white shadow-md shadow-emerald-500/25 transition-all duration-200 hover:bg-emerald-600 active:scale-[0.97] disabled:opacity-60"
-                    >
-                      {isGroupConfirming ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                      )}
-                      <span>
-                        Xác nhận tất cả ({group.items.length} khoản •{" "}
-                        {formatVND(group.totalAmount)})
-                      </span>
-                    </button>
+                    <p className="shrink-0 text-lg font-bold text-teal-600 tabular-nums">
+                      +{formatVND(group.pendingTotal)}
+                    </p>
+                  </div>
 
-                    <div className="mt-3 divide-y divide-slate-200/60 border-t border-white/60 pt-2">
-                      {group.items.map(({ split, expense }) => (
+                  {/* Quick Approve Header Actions */}
+                  <div className="mt-3 space-y-2">
+                    {group.claimedSplits.length > 0 && (
+                      <button
+                        type="button"
+                        disabled={isAnyActionBusy}
+                        onClick={() =>
+                          handleBatchConfirm(
+                            claimedGroupKey,
+                            group.debtorId,
+                            group.claimedSplits.map((i) => i.split.id),
+                            null,
+                          )
+                        }
+                        className="flex w-full items-center justify-center gap-1.5 rounded-2xl bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white shadow-md shadow-slate-900/15 ring-1 ring-inset ring-white/15 transition-all hover:bg-slate-800 active:scale-[0.98] disabled:opacity-60"
+                      >
+                        {isClaimedBusy ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400" />
+                        ) : (
+                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                        )}
+                        <span>
+                          Xác nhận đã nhận ({group.claimedSplits.length} khoản •{" "}
+                          {formatVND(group.claimedTotal)})
+                        </span>
+                      </button>
+                    )}
+
+                    {group.unpaidSplits.length > 0 && (
+                      <button
+                        type="button"
+                        disabled={isAnyActionBusy}
+                        onClick={() =>
+                          setDirectConfirmPrompt({
+                            debtorId: group.debtorId,
+                            debtorName,
+                            splitIds: group.unpaidSplits.map((i) => i.split.id),
+                            totalAmount: group.unpaidTotal,
+                            label: `${group.unpaidSplits.length} khoản chưa báo trả`,
+                          })
+                        }
+                        className="flex w-full items-center justify-center gap-1.5 rounded-2xl bg-teal-500/12 px-4 py-2.5 text-xs font-semibold text-teal-700 ring-1 ring-teal-500/25 transition-all hover:bg-teal-500/20 active:scale-[0.98] disabled:opacity-60"
+                      >
+                        {isUnpaidBusy ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                        )}
+                        <span>
+                          Duyệt đã thu hết ({group.unpaidSplits.length} khoản •{" "}
+                          {formatVND(group.unpaidTotal)})
+                        </span>
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Individual Expense Rows with Compact Icon Buttons */}
+                  <div className="mt-3 divide-y divide-slate-200/60 border-t border-slate-200/60 pt-1">
+                    {group.allPendingSplits.map(({ split, expense }) => {
+                      const isClaimed = split.status === "claimed";
+                      const isConfirmSpinning =
+                        busyRowAction?.splitId === split.id &&
+                        busyRowAction.type === "confirm";
+                      const isResetSpinning =
+                        busyRowAction?.splitId === split.id &&
+                        busyRowAction.type === "reset";
+
+                      return (
                         <div
                           key={split.id}
-                          className="flex items-center justify-between gap-2 py-2.5 first:pt-1 last:pb-0"
+                          className="flex items-center justify-between gap-3 py-3 last:pb-0"
                         >
-                          <div className="min-w-0">
-                            <p className="truncate text-xs font-semibold text-slate-800">
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-sm font-semibold text-slate-900">
                               {expense.title}
                             </p>
-                            <p className="text-[11px] text-amber-700">
-                              {formatPaymentMethod(split.payment_method)} •{" "}
-                              <span className="font-bold text-emerald-600 tabular-nums">
-                                +{formatVND(split.amount)}
-                              </span>
-                            </p>
+
+                            <div className="mt-1 flex items-center gap-1.5">
+                              {isClaimed ? (
+                                <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/12 px-2 py-0.5 text-[11px] font-medium text-amber-700 ring-1 ring-amber-500/20">
+                                  <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+                                  {formatPaymentMethod(split.payment_method)}
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center rounded-full bg-slate-500/10 px-2 py-0.5 text-[11px] font-medium text-slate-600 ring-1 ring-slate-400/20">
+                                  Chưa báo trả
+                                </span>
+                              )}
+                            </div>
                           </div>
 
-                          <div className="flex shrink-0 items-center gap-1.5">
-                            <button
-                              type="button"
-                              disabled={
-                                isGroupConfirming || confirmingId === split.id
-                              }
-                              onClick={() => handleConfirmReceived(split)}
-                              className="rounded-lg bg-emerald-500/15 px-2 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-500/25 active:scale-[0.96] disabled:opacity-50"
-                            >
-                              Duyệt
-                            </button>
-                            <button
-                              type="button"
-                              title="Chưa nhận / Từ chối"
-                              disabled={
-                                isGroupConfirming || confirmingId === split.id
-                              }
-                              onClick={() => handleResetClaimed(split)}
-                              className="rounded-lg bg-slate-100 p-1 text-slate-500 hover:bg-slate-200 hover:text-slate-700 active:scale-[0.96] disabled:opacity-50"
-                            >
-                              <RotateCcw className="h-3 w-3" />
-                            </button>
+                          <div className="flex shrink-0 items-center gap-2.5">
+                            <span className="text-sm font-bold text-teal-600 tabular-nums">
+                              +{formatVND(split.amount)}
+                            </span>
+
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                aria-label="Xác nhận đã nhận"
+                                title="Đã nhận"
+                                disabled={isAnyActionBusy}
+                                onClick={() => {
+                                  if (isClaimed) {
+                                    void handleConfirmSingle(split);
+                                  } else {
+                                    setDirectConfirmPrompt({
+                                      debtorId: group.debtorId,
+                                      debtorName,
+                                      splitIds: [split.id],
+                                      totalAmount: split.amount,
+                                      label: expense.title,
+                                    });
+                                  }
+                                }}
+                                className="flex h-9 w-9 items-center justify-center rounded-full bg-emerald-500/12 text-emerald-600 ring-1 ring-emerald-500/25 transition-all hover:bg-emerald-500 hover:text-white active:scale-90 disabled:opacity-50"
+                              >
+                                {isConfirmSpinning ? (
+                                  <Loader2 className="h-4 w-4 animate-spin" />
+                                ) : (
+                                  <Check className="h-4 w-4" strokeWidth={2.5} />
+                                )}
+                              </button>
+
+                              {isClaimed && (
+                                <button
+                                  type="button"
+                                  aria-label="Báo chưa nhận được tiền"
+                                  title="Chưa nhận"
+                                  disabled={isAnyActionBusy}
+                                  onClick={() => void handleResetClaimed(split)}
+                                  className="flex h-9 w-9 items-center justify-center rounded-full bg-rose-500/10 text-rose-600 ring-1 ring-rose-500/20 transition-all hover:bg-rose-500 hover:text-white active:scale-90 disabled:opacity-50"
+                                >
+                                  {isResetSpinning ? (
+                                    <Loader2 className="h-4 w-4 animate-spin" />
+                                  ) : (
+                                    <RotateCcw
+                                      className="h-4 w-4"
+                                      strokeWidth={2.25}
+                                    />
+                                  )}
+                                </button>
+                              )}
+                            </div>
                           </div>
                         </div>
-                      ))}
-                    </div>
+                      );
+                    })}
                   </div>
-                );
-              })}
-
-              {/* Unpaid Items Still Pending Payment */}
-              {unpaidToCollectItems.map(({ split, expense }) => {
-                const debtor = memberMap.get(split.member_id);
-                return (
-                  <div key={split.id} className="glass-card p-4">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-bold text-slate-900">
-                          {debtor?.display_name ?? "Thành viên"}
-                          {debtor?.left_at ? " (Đã rời)" : ""} nợ bạn
-                        </p>
-                        <p className="mt-0.5 truncate text-xs text-slate-500">
-                          Món: {expense.title}
-                        </p>
-                        <div className="mt-1.5">
-                          <span className="inline-flex items-center gap-1 rounded-full bg-slate-900/5 px-2.5 py-0.5 text-[11px] font-medium text-slate-500">
-                            Chưa thanh toán
-                          </span>
-                        </div>
-                      </div>
-
-                      <p className="shrink-0 text-base font-bold text-emerald-600 tabular-nums">
-                        +{formatVND(split.amount)}
-                      </p>
-                    </div>
-
-                    <button
-                      type="button"
-                      disabled={confirmingId === split.id}
-                      onClick={() => handleConfirmReceived(split)}
-                      className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-2xl border border-white/80 bg-white/75 px-4 py-2.5 text-xs font-semibold text-slate-700 transition-all duration-200 hover:bg-white active:scale-[0.97] disabled:opacity-60"
-                    >
-                      {confirmingId === split.id ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                      )}
-                      <span>Xác nhận đã nhận</span>
-                    </button>
-                  </div>
-                );
-              })}
-            </>
+                </div>
+              );
+            })
           )}
         </div>
       )}
@@ -743,13 +741,13 @@ function SettleViewContent() {
                   <div className="shrink-0 text-right">
                     <p
                       className={`text-sm font-bold tabular-nums ${
-                        isIncoming ? "text-emerald-600" : "text-slate-700"
+                        isIncoming ? "text-teal-600" : "text-slate-700"
                       }`}
                     >
                       {isIncoming ? "+" : "-"}
                       {formatVND(split.amount)}
                     </p>
-                    <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-emerald-600">
+                    <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-teal-600">
                       <CheckCircle2 className="h-3 w-3" />
                       Đã xong
                     </span>
@@ -758,6 +756,81 @@ function SettleViewContent() {
               );
             })
           )}
+        </div>
+      )}
+
+      {/* Lightweight Confirmation Modal for Direct Unpaid Collection */}
+      {directConfirmPrompt && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/35 backdrop-blur-md sm:items-center sm:p-4"
+          onClick={() => !isAnyActionBusy && setDirectConfirmPrompt(null)}
+        >
+          <div
+            className="liquid-glass-sheet w-full max-w-md rounded-t-4xl p-5 sm:rounded-4xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-3 flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900">
+                Xác nhận đã nhận{" "}
+                <span className="text-teal-600 tabular-nums">
+                  {formatVND(directConfirmPrompt.totalAmount)}
+                </span>{" "}
+                từ {directConfirmPrompt.debtorName}?
+              </h3>
+              <button
+                type="button"
+                disabled={isAnyActionBusy}
+                onClick={() => setDirectConfirmPrompt(null)}
+                aria-label="Đóng"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-900/5 text-slate-500 hover:bg-slate-900/10"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <p className="mb-4 text-xs leading-relaxed text-slate-600">
+              {directConfirmPrompt.label} — người trả chưa bấm báo chuyển trên
+              app. Xác nhận sẽ gạch nợ trực tiếp (tiền mặt / đã nhận ngoài app)
+              và gửi thông báo hoàn tất cho{" "}
+              <strong>{directConfirmPrompt.debtorName}</strong>.
+            </p>
+
+            <div className="flex gap-2">
+              <button
+                type="button"
+                disabled={isAnyActionBusy}
+                onClick={() => setDirectConfirmPrompt(null)}
+                className="flex-1 rounded-2xl border border-slate-200 bg-white py-3 text-sm font-semibold text-slate-600 transition-all active:scale-[0.97] disabled:opacity-50"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={isAnyActionBusy}
+                onClick={() =>
+                  void handleBatchConfirm(
+                    `unpaid:${directConfirmPrompt.debtorId}`,
+                    directConfirmPrompt.debtorId,
+                    directConfirmPrompt.splitIds,
+                    "cash",
+                  )
+                }
+                className="flex flex-1 items-center justify-center gap-1.5 rounded-2xl bg-slate-900 py-3 text-sm font-semibold text-white shadow-md shadow-slate-900/15 ring-1 ring-inset ring-white/15 transition-all hover:bg-slate-800 active:scale-[0.98] disabled:opacity-60"
+              >
+                {isAnyActionBusy ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
+                    Đang duyệt...
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                    Xác nhận đã nhận
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

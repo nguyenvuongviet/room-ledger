@@ -67,7 +67,7 @@ interface RoomDataContextValue {
     action: "claim" | "confirm";
     paymentMethod?: PaymentMethod | null;
     methodDisplayLabel?: string;
-    counterpartMemberId: string;
+    counterpartMemberId?: string;
   }) => Promise<BatchSplitActionResult>;
   optimisticUpdateMember: (patch: Partial<RoomMember>) => void;
   optimisticDeleteExpense: (expenseId: string) => Promise<ProviderActionResult>;
@@ -285,15 +285,27 @@ export function RoomDataProvider({
               roomId: room.id,
               targetMemberIds: [matchedSplit.member_id],
               title: `${currentMember.display_name} đã xác nhận nhận tiền`,
-              body: `Hoàn tất ${formatVND(matchedSplit.amount)} cho khoản '${matchedExpense.title}'`,
+              body: `${matchedExpense.title} • ${formatVND(matchedSplit.amount)} đã hoàn tất`,
               url: `/room/${room.id}/settle?tab=done`,
               tag: `split-confirm-${splitId}`,
+            });
+          } else if (
+            action === "reset" &&
+            matchedSplit.member_id !== currentMember.id
+          ) {
+            triggerPushNotification({
+              roomId: room.id,
+              targetMemberIds: [matchedSplit.member_id],
+              title: `${currentMember.display_name} báo chưa nhận được tiền`,
+              body: `${matchedExpense.title} • ${formatVND(matchedSplit.amount)} — vui lòng kiểm tra lại giao dịch`,
+              url: `/room/${room.id}/settle?tab=pay`,
+              tag: `split-reset-${splitId}`,
             });
           }
         }
 
-        notifyRoomUpdated("split_updated");
         await refreshRef.current();
+        notifyRoomUpdated("split_updated");
         return { error: null };
       } catch {
         setExpenses(prevExpenses);
@@ -321,7 +333,7 @@ export function RoomDataProvider({
       action: "claim" | "confirm";
       paymentMethod?: PaymentMethod | null;
       methodDisplayLabel?: string;
-      counterpartMemberId: string;
+      counterpartMemberId?: string;
     }): Promise<BatchSplitActionResult> => {
       const targetIdSet = new Set(splitIds);
       if (targetIdSet.size === 0) {
@@ -385,17 +397,18 @@ export function RoomDataProvider({
           ),
         );
 
-        const succeededIds: string[] = [];
+        const succeededItems: Array<{
+          split: ExpenseSplit;
+          expense: ExpenseItem;
+        }> = [];
         let firstError: string | null = null;
         let successTotal = 0;
-        let singleTitle = "";
 
         settled.forEach((res, idx) => {
           const item = matchedItems[idx];
           if (res.status === "fulfilled" && !res.value.error) {
-            succeededIds.push(item.split.id);
+            succeededItems.push(item);
             successTotal += item.split.amount;
-            singleTitle = item.expense.title;
           } else if (!firstError) {
             firstError =
               res.status === "fulfilled"
@@ -404,6 +417,7 @@ export function RoomDataProvider({
           }
         });
 
+        const succeededIds = succeededItems.map((i) => i.split.id);
         const failedCount = matchedItems.length - succeededIds.length;
 
         if (succeededIds.length === 0) {
@@ -415,16 +429,18 @@ export function RoomDataProvider({
           };
         }
 
-        // Send 1 consolidated push notification per batch
-        if (counterpartMemberId !== currentMember.id) {
-          if (action === "claim") {
+        // Send consolidated push notifications without blocking UI
+        if (action === "claim") {
+          const targetId =
+            counterpartMemberId ?? succeededItems[0].expense.paid_by;
+          if (targetId && targetId !== currentMember.id) {
             const methodLabel =
               methodDisplayLabel ||
               formatPaymentMethod(paymentMethod ?? "bank");
 
             triggerPushNotification({
               roomId: room.id,
-              targetMemberIds: [counterpartMemberId],
+              targetMemberIds: [targetId],
               title:
                 succeededIds.length > 1
                   ? `${currentMember.display_name} vừa báo chuyển khoản`
@@ -432,27 +448,45 @@ export function RoomDataProvider({
               body:
                 succeededIds.length > 1
                   ? `Đã thanh toán gộp ${succeededIds.length} khoản • Tổng ${formatVND(successTotal)}`
-                  : `${formatVND(successTotal)} (${methodLabel}) cho '${singleTitle}' — Bấm xác nhận`,
+                  : `${formatVND(successTotal)} (${methodLabel}) cho '${succeededItems[0].expense.title}' — Bấm xác nhận`,
               url: `/room/${room.id}/settle?tab=receive`,
               tag:
                 succeededIds.length > 1
-                  ? `split-batch-claim-${counterpartMemberId}`
+                  ? `split-batch-claim-${targetId}`
                   : `split-claim-${succeededIds[0]}`,
             });
-          } else {
+          }
+        } else {
+          // Group confirmed items by debtor so each person receives exactly 1 notification
+          const byDebtor = new Map<
+            string,
+            Array<{ split: ExpenseSplit; expense: ExpenseItem }>
+          >();
+          for (const item of succeededItems) {
+            if (item.split.member_id === currentMember.id) continue;
+            const list = byDebtor.get(item.split.member_id) ?? [];
+            list.push(item);
+            byDebtor.set(item.split.member_id, list);
+          }
+
+          for (const [debtorId, itemsForDebtor] of byDebtor.entries()) {
+            const debtorTotal = itemsForDebtor.reduce(
+              (sum, i) => sum + i.split.amount,
+              0,
+            );
             triggerPushNotification({
               roomId: room.id,
-              targetMemberIds: [counterpartMemberId],
+              targetMemberIds: [debtorId],
               title: `${currentMember.display_name} đã xác nhận nhận tiền`,
               body:
-                succeededIds.length > 1
-                  ? `Đã xác nhận gộp ${succeededIds.length} khoản • Tổng ${formatVND(successTotal)}`
-                  : `Hoàn tất ${formatVND(successTotal)} cho khoản '${singleTitle}'`,
+                itemsForDebtor.length > 1
+                  ? `Đã gạch nợ gộp ${itemsForDebtor.length} khoản • Tổng ${formatVND(debtorTotal)}`
+                  : `${itemsForDebtor[0].expense.title} • ${formatVND(debtorTotal)} đã hoàn tất`,
               url: `/room/${room.id}/settle?tab=done`,
               tag:
-                succeededIds.length > 1
-                  ? `split-batch-confirm-${counterpartMemberId}`
-                  : `split-confirm-${succeededIds[0]}`,
+                itemsForDebtor.length > 1
+                  ? `split-batch-confirm-${debtorId}`
+                  : `split-confirm-${itemsForDebtor[0].split.id}`,
             });
           }
         }
