@@ -163,10 +163,7 @@ export function RoomDataProvider({
   );
 
   const selectedCycle = useMemo(
-    () =>
-      cycles.find((c) => c.id === selectedCycleId) ??
-      openCycle ??
-      null,
+    () => cycles.find((c) => c.id === selectedCycleId) ?? openCycle ?? null,
     [cycles, selectedCycleId, openCycle],
   );
 
@@ -420,9 +417,11 @@ export function RoomDataProvider({
                   paid_at:
                     action === "claim"
                       ? nowIso
-                      : action === "reset"
-                        ? null
-                        : s.paid_at,
+                      : action === "confirm"
+                        ? (s.paid_at ?? nowIso)
+                        : action === "reset"
+                          ? null
+                          : s.paid_at,
                   confirmed_at:
                     action === "confirm"
                       ? nowIso
@@ -569,7 +568,12 @@ export function RoomDataProvider({
                     action === "claim"
                       ? (paymentMethod ?? "bank")
                       : (paymentMethod ?? s.payment_method ?? "cash"),
-                  paid_at: action === "claim" ? nowIso : s.paid_at,
+                  paid_at:
+                    action === "claim"
+                      ? nowIso
+                      : action === "confirm"
+                        ? (s.paid_at ?? nowIso)
+                        : s.paid_at,
                   confirmed_at: action === "confirm" ? nowIso : s.confirmed_at,
                 }
               : s,

@@ -60,30 +60,56 @@ type ConfirmPromptState =
 function formatAuditEntry(
   log: ExpenseAuditLog,
   memberMap: Map<string, RoomMember>,
-): string {
+): { label: string; isReset: boolean } {
   const action = log.action.toLowerCase();
   if (action.includes("create") || action.includes("insert")) {
-    return "Tạo khoản chi";
+    return { label: "Tạo khoản chi", isReset: false };
   }
   if (action.includes("delete") || action.includes("soft")) {
-    return "Đã xóa khoản chi";
+    return { label: "Xóa khoản chi", isReset: false };
   }
   if (action.includes("update") || action.includes("edit")) {
-    const data = log.new_data ?? log.old_data;
-    if (
-      data &&
-      typeof data === "object" &&
-      (data.type === "split_reset" ||
-        (data.old_status === "confirmed" && data.new_status === "unpaid"))
-    ) {
+    const newData =
+      log.new_data && typeof log.new_data === "object"
+        ? (log.new_data as Record<string, unknown>)
+        : null;
+    const oldData =
+      log.old_data && typeof log.old_data === "object"
+        ? (log.old_data as Record<string, unknown>)
+        : null;
+    const data = newData ?? oldData;
+
+    const isResetConfirmed =
+      data !== null &&
+      (data.event === "reset_confirmed" ||
+        data.type === "split_reset" ||
+        (data.old_status === "confirmed" && data.new_status === "unpaid") ||
+        (oldData?.status === "confirmed" && data.status === "unpaid"));
+
+    if (isResetConfirmed && data) {
       const targetId =
-        typeof data.member_id === "string" ? data.member_id : "";
-      const targetName = memberMap.get(targetId)?.display_name ?? "thành viên";
-      return `Hoàn tác ${targetName} về Chưa trả`;
+        (typeof data.target_member_id === "string" && data.target_member_id) ||
+        (typeof data.member_id === "string" && data.member_id) ||
+        "";
+      const targetName =
+        (typeof data.target_name === "string" && data.target_name.trim()) ||
+        memberMap.get(targetId)?.display_name ||
+        "thành viên";
+      const rawAmount = data.amount ?? oldData?.amount;
+      const amount =
+        typeof rawAmount === "number" ? rawAmount : Number(rawAmount);
+
+      return {
+        label:
+          Number.isFinite(amount) && amount > 0
+            ? `Hoàn tác ${formatVND(amount)} của ${targetName} về Chưa trả`
+            : `Hoàn tác khoản của ${targetName} về Chưa trả`,
+        isReset: true,
+      };
     }
-    return "Cập nhật";
+    return { label: "Cập nhật", isReset: false };
   }
-  return log.action;
+  return { label: log.action, isReset: false };
 }
 
 export function ExpenseDetailModal({
@@ -430,18 +456,27 @@ export function ExpenseDetailModal({
             <div className="space-y-2">
               {auditLogs.map((log) => {
                 const actor = memberMap.get(log.actor_member_id);
+                const entry = formatAuditEntry(log, memberMap);
                 return (
                   <div
                     key={log.id}
-                    className="flex items-center justify-between gap-2 rounded-xl bg-white/70 px-3 py-2 text-xs"
+                    className="flex items-start justify-between gap-2 rounded-xl bg-white/70 px-3 py-2 text-xs"
                   >
-                    <span className="min-w-0 truncate text-slate-700">
-                      <strong className="font-semibold">
-                        {actor?.display_name ?? "Thành viên"}
-                      </strong>{" "}
-                      • {formatAuditEntry(log, memberMap)}
+                    <span className="flex min-w-0 flex-1 items-start gap-1.5 leading-snug text-slate-700">
+                      {entry.isReset && (
+                        <span
+                          className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-rose-500"
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span className="min-w-0">
+                        <strong className="font-semibold">
+                          {actor?.display_name ?? "Thành viên"}
+                        </strong>{" "}
+                        • {entry.label}
+                      </span>
                     </span>
-                    <span className="shrink-0 text-slate-400 tabular-nums">
+                    <span className="shrink-0 pt-0.5 text-slate-400 tabular-nums">
                       {formatShortDateTime(log.created_at)}
                     </span>
                   </div>
@@ -471,7 +506,9 @@ export function ExpenseDetailModal({
 
               <button
                 type="button"
-                disabled={isDeleteBlockedByPayments || deletingId === expense.id}
+                disabled={
+                  isDeleteBlockedByPayments || deletingId === expense.id
+                }
                 onClick={() =>
                   setConfirmState({
                     expenseId: expense.id,
@@ -611,10 +648,7 @@ export function ExpenseDetailModal({
                   "Xác nhận hoàn tác"
                 ) : activePrompt.kind === "confirm_unpaid" ? (
                   <>
-                    <Check
-                      className="h-4 w-4 text-white"
-                      strokeWidth={2.5}
-                    />
+                    <Check className="h-4 w-4 text-white" strokeWidth={2.5} />
                     Xác nhận đã nhận
                   </>
                 ) : (

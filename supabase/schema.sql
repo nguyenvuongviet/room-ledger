@@ -254,7 +254,65 @@ CREATE POLICY "Users manage own push subscriptions"
 -- 3. CÁC HÀM RPC (ATOMIC TRANSACTIONS)
 -- ==========================================
 
--- 3.1. Tạo phòng mới + tự thêm chủ phòng + mở kỳ đầu tiên
+-- 3.0. Dọn vĩnh viễn các phòng trống (0 thành viên hoạt động) sau 30 ngày
+CREATE OR REPLACE FUNCTION public.cleanup_abandoned_rooms()
+RETURNS INTEGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_deleted_count INTEGER;
+BEGIN
+  -- Xóa các phòng không còn thành viên nào (left_at IS NULL) và người rời cuối cùng đã rời > 30 ngày (hoặc phòng rỗng tạo > 30 ngày)
+  -- Toàn bộ members, cycles, expenses, splits, transfers, audit_logs tự động CASCADE xóa sạch
+  DELETE FROM public.rooms r
+  WHERE NOT EXISTS (
+    SELECT 1
+    FROM public.room_members rm
+    WHERE rm.room_id = r.id
+      AND rm.left_at IS NULL
+  )
+  AND COALESCE(
+    (SELECT MAX(rm.left_at) FROM public.room_members rm WHERE rm.room_id = r.id),
+    r.created_at
+  ) < now() - interval '30 days';
+
+  GET DIAGNOSTICS v_deleted_count = ROW_COUNT;
+  RETURN v_deleted_count;
+END;
+$$;
+
+-- 3.1. Dọn vĩnh viễn các phòng trống (0 thành viên hoạt động) sau 30 ngày
+CREATE OR REPLACE FUNCTION public.cleanup_abandoned_rooms()
+RETURNS INTEGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_deleted_count INTEGER;
+BEGIN
+  -- Xóa các phòng không còn thành viên nào (left_at IS NULL) và người rời cuối cùng đã rời > 30 ngày (hoặc phòng rỗng tạo > 30 ngày)
+  -- Toàn bộ members, cycles, expenses, splits, transfers, audit_logs tự động CASCADE xóa sạch
+  DELETE FROM public.rooms r
+  WHERE NOT EXISTS (
+    SELECT 1
+    FROM public.room_members rm
+    WHERE rm.room_id = r.id
+      AND rm.left_at IS NULL
+  )
+  AND COALESCE(
+    (SELECT MAX(rm.left_at) FROM public.room_members rm WHERE rm.room_id = r.id),
+    r.created_at
+  ) < now() - interval '30 days';
+
+  GET DIAGNOSTICS v_deleted_count = ROW_COUNT;
+  RETURN v_deleted_count;
+END;
+$$;
+
+-- 3.2. Tạo phòng mới + tự thêm chủ phòng + mở kỳ đầu tiên
 CREATE OR REPLACE FUNCTION public.create_room_with_owner(
   p_room_name TEXT,
   p_display_name TEXT,
@@ -278,6 +336,8 @@ BEGIN
   IF v_user_id IS NULL THEN
     RAISE EXCEPTION 'Unauthorized';
   END IF;
+
+  PERFORM public.cleanup_abandoned_rooms();
 
   v_invite_code := upper(substr(md5(gen_random_uuid()::text), 1, 6));
 
@@ -306,7 +366,7 @@ BEGIN
 END;
 $$;
 
--- 3.2. Tham gia phòng bằng mã mời (hỗ trợ kích hoạt lại nếu từng rời phòng)
+-- 3.3. Tham gia phòng bằng mã mời (hỗ trợ kích hoạt lại nếu từng rời phòng)
 CREATE OR REPLACE FUNCTION public.join_room_by_code(
   p_invite_code TEXT,
   p_display_name TEXT,
@@ -327,6 +387,8 @@ BEGIN
   IF v_user_id IS NULL THEN
     RAISE EXCEPTION 'Unauthorized';
   END IF;
+
+  PERFORM public.cleanup_abandoned_rooms();
 
   SELECT id INTO v_room_id
   FROM public.rooms
@@ -426,6 +488,7 @@ DECLARE
   v_cycle_id UUID;
   v_expense_id UUID;
   v_splits_sum INTEGER;
+  v_now TIMESTAMPTZ := now();
 BEGIN
   SELECT id INTO v_actor_member_id
   FROM public.room_members
@@ -470,17 +533,18 @@ BEGIN
     RAISE EXCEPTION 'Tổng tiền chia (%) không khớp tổng hóa đơn (%)', v_splits_sum, p_total_amount;
   END IF;
 
-  INSERT INTO public.expenses (room_id, cycle_id, paid_by, title, total_amount, receipt_url, spent_at)
-  VALUES (p_room_id, v_cycle_id, p_paid_by, trim(p_title), p_total_amount, p_receipt_url, p_spent_at)
+  INSERT INTO public.expenses (room_id, cycle_id, paid_by, title, total_amount, receipt_url, spent_at, created_at)
+  VALUES (p_room_id, v_cycle_id, p_paid_by, trim(p_title), p_total_amount, p_receipt_url, COALESCE(p_spent_at, v_now), v_now)
   RETURNING id INTO v_expense_id;
 
-  INSERT INTO public.expense_splits (expense_id, member_id, amount, status, confirmed_at)
+  INSERT INTO public.expense_splits (expense_id, member_id, amount, status, paid_at, confirmed_at)
   SELECT
     v_expense_id,
     (x->>'member_id')::UUID,
     (x->>'amount')::INTEGER,
     CASE WHEN (x->>'member_id')::UUID = p_paid_by THEN 'confirmed' ELSE 'unpaid' END,
-    CASE WHEN (x->>'member_id')::UUID = p_paid_by THEN now() ELSE NULL END
+    CASE WHEN (x->>'member_id')::UUID = p_paid_by THEN v_now ELSE NULL END,
+    CASE WHEN (x->>'member_id')::UUID = p_paid_by THEN v_now ELSE NULL END
   FROM jsonb_array_elements(p_splits) AS x
   WHERE (x->>'amount')::INTEGER > 0;
 
@@ -501,7 +565,7 @@ BEGIN
 END;
 $$;
 
--- 3.5. Cập nhật trạng thái thanh toán theo từng khoản (claim / confirm / reset)
+-- 3.5. Cập nhật trạng thái thanh toán theo từng khoản (chỉ ghi log khi hoàn tác confirmed -> unpaid)
 CREATE OR REPLACE FUNCTION public.update_split_payment_status(
   p_split_id UUID,
   p_action TEXT,
@@ -515,7 +579,7 @@ AS $$
 DECLARE
   v_split RECORD;
   v_actor_member_id UUID;
-  v_old_status TEXT;
+  v_target_name TEXT;
 BEGIN
   SELECT s.*, e.room_id, e.paid_by
   INTO v_split
@@ -528,7 +592,7 @@ BEGIN
   END IF;
 
   IF v_split.member_id = v_split.paid_by THEN
-    RAISE EXCEPTION 'Không thể thao tác trên phần chi của chính người ứng tiền';
+    RAISE EXCEPTION 'Không thể thao tác thanh toán trên phần của chính người ứng tiền';
   END IF;
 
   SELECT id INTO v_actor_member_id
@@ -558,50 +622,44 @@ BEGIN
     SET
       status = 'confirmed',
       payment_method = COALESCE(p_payment_method, payment_method, 'cash'),
+      paid_at = COALESCE(paid_at, now()),
       confirmed_at = now()
     WHERE id = p_split_id;
 
   ELSIF p_action = 'reset' THEN
-    v_old_status := v_split.status;
+    IF v_split.status = 'confirmed' AND v_actor_member_id <> v_split.paid_by THEN
+      RAISE EXCEPTION 'Chỉ người ứng tiền mới có thể hoàn tác khoản đã xác nhận';
+    END IF;
 
-    IF v_old_status = 'confirmed' THEN
-      IF v_actor_member_id <> v_split.paid_by THEN
-        RAISE EXCEPTION 'Chỉ người ứng tiền mới có quyền hoàn tác khoản đã xác nhận';
-      END IF;
-    ELSE
-      IF v_actor_member_id <> v_split.member_id AND v_actor_member_id <> v_split.paid_by THEN
-        RAISE EXCEPTION 'Không có quyền hoàn tác khoản này';
-      END IF;
+    IF v_actor_member_id <> v_split.member_id AND v_actor_member_id <> v_split.paid_by THEN
+      RAISE EXCEPTION 'Không có quyền hoàn tác khoản này';
+    END IF;
+
+    -- Chỉ ghi audit log khi hoàn tác khoản đã xác nhận (confirmed -> unpaid)
+    IF v_split.status = 'confirmed' THEN
+      SELECT display_name INTO v_target_name
+      FROM public.room_members
+      WHERE id = v_split.member_id;
+
+      INSERT INTO public.expense_audit_logs (expense_id, actor_member_id, action, old_data, new_data)
+      VALUES (
+        v_split.expense_id,
+        v_actor_member_id,
+        'update',
+        jsonb_build_object('event', 'reset_confirmed', 'status', 'confirmed', 'amount', v_split.amount),
+        jsonb_build_object(
+          'event', 'reset_confirmed',
+          'status', 'unpaid',
+          'amount', v_split.amount,
+          'target_member_id', v_split.member_id,
+          'target_name', v_target_name
+        )
+      );
     END IF;
 
     UPDATE public.expense_splits
     SET status = 'unpaid', payment_method = NULL, paid_at = NULL, confirmed_at = NULL
     WHERE id = p_split_id;
-
-    IF v_old_status = 'confirmed' THEN
-      INSERT INTO public.expense_audit_logs (
-        expense_id, actor_member_id, action, old_data, new_data
-      )
-      VALUES (
-        v_split.expense_id,
-        v_actor_member_id,
-        'update',
-        jsonb_build_object(
-          'type', 'split_reset',
-          'member_id', v_split.member_id,
-          'old_status', v_old_status,
-          'new_status', 'unpaid',
-          'amount', v_split.amount
-        ),
-        jsonb_build_object(
-          'type', 'split_reset',
-          'member_id', v_split.member_id,
-          'old_status', v_old_status,
-          'new_status', 'unpaid',
-          'amount', v_split.amount
-        )
-      );
-    END IF;
 
   ELSE
     RAISE EXCEPTION 'Hành động không hợp lệ';

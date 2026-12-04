@@ -115,11 +115,17 @@ export function useExpenseDetail({
   ): Promise<string | null> {
     if (busySplitAction !== null) return null;
     setBusySplitAction({ splitId: split.id, type: action });
+    const targetExpenseId = split.expense_id;
     const { error } = await optimisticUpdateSplitStatus(
       split.id,
       action,
       action === "reset" ? null : (split.payment_method ?? "cash"),
     );
+    if (!error) {
+      const supabase = createClient();
+      const logs = await fetchExpenseAuditLogs(supabase, targetExpenseId);
+      setLogsState({ expenseId: targetExpenseId, logs });
+    }
     setBusySplitAction(null);
     return error;
   }

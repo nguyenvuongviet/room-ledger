@@ -33,7 +33,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 ```text
 vercel.json                             # Vercel Singapore (sin1) + cron /api/keep-alive (0 2 */5 * *)
 supabase/
-  └── schema.sql                        # Full PostgreSQL schema, RLS, RPCs (hard/soft delete, anti-spam 30/5m, cycle auto-rollover & 30d cleanup)
+  └── schema.sql                        # Full PostgreSQL schema, RLS, RPCs (cleanup_abandoned_rooms 30d, create_room_with_owner, join_room_by_code, create_expense_with_splits, update_split_payment_status, soft_delete_expense 10m hard/soft, ensure_current_month_cycle 30d cleanup)
 public/
   ├── sw.js                             # Web Push listener + notificationclick (POST_MESSAGE PUSH_NAVIGATE)
   ├── icon-192.png, icon-512.png
@@ -59,7 +59,7 @@ src/
   ├── hooks/
   │   ├── index.ts
   │   ├── use-copy-feedback.ts          # Copy state feedback kèm dọn timer khi unmount
-  │   ├── use-expense-detail.ts         # Hook dùng chung cho ExpenseDetailModal: state selectedExpense, load & live-sync auditLogs, handleSplitAction, handleSoftDelete
+  │   ├── use-expense-detail.ts         # Hook dùng chung cho ExpenseDetailModal: state selectedExpense, load & live-sync auditLogs (kèm reload ngay sau split action), handleSplitAction, handleSoftDelete
   │   ├── use-is-client.ts              # SSR-safe client hydration hook (useSyncExternalStore)
   │   ├── use-push-notifications.ts     # Trạng thái quyền Web Push, iOS A2HS notice, bật/tắt & test push
   │   └── use-room-realtime.ts          # Channel 2 lớp room-sync-${roomId}, setAuth, reconnect, visibility sync, SW PUSH_NAVIGATE
@@ -86,12 +86,12 @@ src/
       │   └── month-picker.tsx          # Component MonthPicker 1 chạm (trigger button Tháng MM/YYYY + popover chọn năm & lưới 3x4 Thg 1..12, active Ocean Blue, không cho nhập tay)
       ├── bank-picker.tsx               # Sheet tìm & chọn ngân hàng / Ví MoMo / Ví ZaloPay
       ├── room-bottom-nav.tsx           # Bottom dock nổi bật: scrim gradient đáy màn hình + pill kính mờ đặc (.glass-dock) + Ocean-Indigo active pill
-      ├── room-data-provider.tsx        # Context state + selectedCycleId / selectCycle / pastCyclesWithMyPending + optimistic updates + Web Push hoàn tác thanh toán + useRoomRealtime
+      ├── room-data-provider.tsx        # Context state + selectedCycleId / selectCycle / pastCyclesWithMyPending + optimistic updates (đồng bộ paid_at/confirmed_at) + Web Push hoàn tác thanh toán + useRoomRealtime
       ├── room-switcher-sheet.tsx       # Sheet chuyển nhanh nhiều phòng (z-50, Ocean Blue active card + nút "+ Tạo hoặc tham gia phòng mới" dẫn sang /onboarding)
       ├── room-top-header.tsx           # Header dùng chung cho cả 4 tab trong layout.tsx: bộ chuyển phòng (FCB4FE ⌄ / số thành viên • Sổ trọ trực tuyến) + pill chuyển kỳ tháng (Tháng MM/YYYY ⌄, tự ẩn ở /settings), kèm RoomSwitcherSheet & CycleSwitcherSheet (z-50)
       ├── expense/
       │   ├── expense-sheet.tsx         # Sheet ghi 1 hoặc nhiều khoản chi + cảnh báo khi đang xem kỳ cũ (nút "Về ..." Ocean Blue) + "+ Thêm khoản nữa" + chip/nhãn nhóm từ categories.ts + Web Push gộp theo người nợ
-      │   └── expense-detail-modal.tsx  # Chi tiết khoản chi: nơi thao tác Trả ngay lẻ / Duyệt / Hoàn tác, phân quyền xóa (chỉ paid_by/admin & chưa ai thanh toán) + Nhật ký minh bạch
+      │   └── expense-detail-modal.tsx  # Chi tiết khoản chi: nơi thao tác Trả ngay lẻ / Duyệt / Hoàn tác, phân quyền xóa (chỉ paid_by/admin & chưa ai thanh toán) + Nhật ký minh bạch (create, update reset_confirmed kèm chấm rose-500 & số tiền/tên người bị hoàn tác, delete)
       ├── payment/
       │   ├── payment-sheet.tsx         # Hỗ trợ lẻ & gộp nhiều khoản (splits: PaySplitItem[]); 4 tab Ngân hàng / MoMo / ZaloPay / Tiền mặt
       │   ├── qr-info-card.tsx          # Toggle Xem/Ẩn QR + fallback QRCodeCanvas + copy từng dòng
@@ -152,11 +152,12 @@ src/
 ---
 
 ## 4. Cơ chế cốt lõi BẤT KHẢ XÂM PHẠM
-1. **Bảo mật, Chống spam & Xóa cứng/Xóa mềm (`supabase/schema.sql`, `src/lib/supabase/room-service.ts`, `src/hooks/use-expense-detail.ts`, `src/components/expense/expense-detail-modal.tsx`):**
-   - **RPC `create_expense_with_splits`:** chống spam tối đa **30 khoản / 5 phút** mỗi phòng (`created_at > now() - interval '5 minutes'`).
-   - **RPC `update_split_payment_status`:** cấm thao tác split của `paid_by`; chỉ `paid_by` mới được hoàn tác `'confirmed'` → `'unpaid'` và ghi `'update'` (`type: 'split_reset'`) vào `expense_audit_logs`; khi đó `RoomDataProvider` gửi Web Push `"${display_name} đã hoàn tác thanh toán"` về `/room/${roomId}/settle?tab=pay`.
+1. **Bảo mật, Chống spam, Nhật ký minh bạch tinh gọn & Dọn dữ liệu (`supabase/schema.sql`, `src/lib/supabase/room-service.ts`, `src/hooks/use-expense-detail.ts`, `src/components/expense/expense-detail-modal.tsx`):**
+   - **RPC `cleanup_abandoned_rooms()`:** tự động xóa vĩnh viễn các phòng không còn thành viên hoạt động (`left_at IS NULL`) và lần rời cuối cùng (hoặc ngày tạo phòng rỗng) đã quá **30 ngày** (`< now() - interval '30 days'`), được gọi tự động trong `create_room_with_owner` và `join_room_by_code`.
+   - **RPC `create_expense_with_splits`:** chống spam tối đa **30 khoản / 5 phút** mỗi phòng (`created_at > now() - interval '5 minutes'`); khởi tạo chung mốc `v_now := now()` cho `expenses.created_at` và phần split của người ứng tiền `p_paid_by` (`status = 'confirmed'`, `paid_at = v_now`, `confirmed_at = v_now`), đồng thời ghi 1 dòng `'create'` vào `expense_audit_logs`.
+   - **RPC `update_split_payment_status`:** cấm thao tác split của `paid_by`; khi `'confirm'` luôn giữ hoặc điền `paid_at = COALESCE(paid_at, now())` cùng `confirmed_at = now()`; **chỉ ghi audit log tinh gọn** (`action = 'update'`, `event = 'reset_confirmed'`, `amount`, `target_member_id`, `target_name`) khi người ứng tiền `paid_by` hoàn tác `'confirmed'` → `'unpaid'`; khi đó `RoomDataProvider` gửi Web Push `"${display_name} đã hoàn tác thanh toán"` về `/room/${roomId}/settle?tab=pay`.
    - **RPC `soft_delete_expense(p_expense_id UUID)`:** chỉ `paid_by` hoặc `admin` phòng được xóa trong kỳ `'open'` và chặn nếu có thành viên khác đang `'claimed'` hoặc `'confirmed'`; **tự động xóa cứng** (`DELETE FROM public.expenses`) nếu khoản chi mới tạo trong vòng 10 phút (`created_at > now() - interval '10 minutes'`, cascade splits & audit logs), hoặc **xóa mềm** (`deleted_at = now()`) kèm ghi `'delete'` vào `expense_audit_logs` nếu đã tạo quá 10 phút.
-   - **UI `ExpenseDetailModal`:** dùng chung qua `useExpenseDetail` tại `RoomDashboard`, `SettleView` và `StatsView` (`CategoryDetailSheet`); ẩn nút xóa với thành viên thường; disabled nút xóa kèm danh sách người đã trả nếu bị chặn; bắt buộc hộp thoại xác nhận trước khi hoàn tác `confirmed`, duyệt trực tiếp `unpaid`, hoặc xóa khoản chi; đóng `ExpenseDetailModal` ngay khi chuyển sang `PaymentSheet` (ở `StatsView`, tạm ẩn `CategoryDetailSheet` khi mở `ExpenseDetailModal`/`PaymentSheet` để tránh chồng backdrop mờ và tự khôi phục khi đóng).
+   - **UI `ExpenseDetailModal` & `useExpenseDetail`:** dùng chung tại `RoomDashboard`, `SettleView` và `StatsView` (`CategoryDetailSheet`); phần **NHẬT KÝ MINH BẠCH** hiển thị `'create'` (`"Tạo khoản chi"`), `'update'` hoàn tác từ Đã xong về Chưa trả (`"Hoàn tác ${formatVND(amount)} của ${targetName} về Chưa trả"` kèm chấm đỏ hồng `bg-rose-500`), và `'delete'` (`"Xóa khoản chi"`); ngay sau khi `handleSplitAction` thành công, hook tự gọi `fetchExpenseAuditLogs` để log hoàn tác hiển thị ngay lập tức; ẩn nút xóa với thành viên thường; disabled nút xóa kèm danh sách người đã trả nếu bị chặn; đóng `ExpenseDetailModal` ngay khi chuyển sang `PaymentSheet` (ở `StatsView`, tạm ẩn `CategoryDetailSheet` khi mở `ExpenseDetailModal`/`PaymentSheet`).
 2. **Realtime 2 lớp (`src/hooks/use-room-realtime.ts`):**
    - Luôn gọi `getSession()` + `setAuth(session.access_token)` trước khi subscribe `room-sync-${roomId}` (`broadcast` `room_sync` + `postgres_changes` trên `expenses`, `expense_splits` không gắn filter `room_id=eq...`, `room_members`, `rooms`).
 3. **Tự động chuyển tháng VN (`UTC+7`), Dọn rác 30 ngày & Chuyển kỳ xem lại (`src/lib/vietnam-time.ts`, `ensure_current_month_cycle`, `CycleSwitcherSheet`):**
