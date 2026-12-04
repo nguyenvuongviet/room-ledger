@@ -73,7 +73,7 @@ CREATE TABLE public.expense_splits (
   member_id UUID NOT NULL REFERENCES public.room_members(id),
   amount INTEGER NOT NULL CHECK (amount >= 0),
   status TEXT NOT NULL DEFAULT 'unpaid' CHECK (status IN ('unpaid', 'claimed', 'confirmed')),
-  payment_method TEXT CHECK (payment_method IN ('bank', 'momo', 'cash')),
+  payment_method TEXT CHECK (payment_method IN ('bank', 'momo', 'zalopay', 'cash')),
   paid_at TIMESTAMPTZ,
   confirmed_at TIMESTAMPTZ,
   UNIQUE(expense_id, member_id)
@@ -440,7 +440,15 @@ BEGIN
 
   IF v_cycle_id IS NULL THEN
     INSERT INTO public.settlement_cycles (room_id, name, status)
-    VALUES (p_room_id, 'Sổ chung', 'open')
+    VALUES (
+      p_room_id,
+      format(
+        'Tháng %s/%s',
+        EXTRACT(MONTH FROM timezone('Asia/Ho_Chi_Minh', now()))::INTEGER,
+        EXTRACT(YEAR FROM timezone('Asia/Ho_Chi_Minh', now()))::INTEGER
+      ),
+      'open'
+    )
     RETURNING id INTO v_cycle_id;
   END IF;
 
@@ -612,7 +620,103 @@ BEGIN
 END;
 $$;
 
--- 3.7. Lấy danh sách thiết bị đích nhận Web Push trong cùng phòng
+-- 3.7. Tự động chuyển sang kỳ tháng mới theo giờ Việt Nam (UTC+7), chống tạo trùng nguyên tử
+CREATE OR REPLACE FUNCTION public.ensure_current_month_cycle(p_room_id UUID)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_vn_now TIMESTAMP;
+  v_cur_year INTEGER;
+  v_cur_month INTEGER;
+  v_cur_ym_val INTEGER;
+  v_cur_name TEXT;
+  v_open_cycle public.settlement_cycles%ROWTYPE;
+  v_match TEXT[];
+  v_open_year INTEGER;
+  v_open_month INTEGER;
+  v_open_ym_val INTEGER;
+  v_fallback_ts TIMESTAMP;
+  v_new_cycle_id UUID;
+BEGIN
+  IF NOT public.is_room_member(p_room_id) THEN
+    RAISE EXCEPTION 'Bạn không thuộc phòng này';
+  END IF;
+
+  -- Khóa hàng phòng để chống race condition khi 2 thành viên mở app cùng lúc đầu tháng
+  PERFORM 1 FROM public.rooms WHERE id = p_room_id FOR UPDATE;
+
+  v_vn_now := timezone('Asia/Ho_Chi_Minh', now());
+  v_cur_year := EXTRACT(YEAR FROM v_vn_now)::INTEGER;
+  v_cur_month := EXTRACT(MONTH FROM v_vn_now)::INTEGER;
+  v_cur_ym_val := v_cur_year * 12 + v_cur_month;
+  v_cur_name := format('Tháng %s/%s', v_cur_month, v_cur_year);
+
+  SELECT * INTO v_open_cycle
+  FROM public.settlement_cycles
+  WHERE room_id = p_room_id AND status = 'open'
+  ORDER BY created_at DESC
+  LIMIT 1;
+
+  IF v_open_cycle.id IS NULL THEN
+    INSERT INTO public.settlement_cycles (room_id, name, status)
+    VALUES (p_room_id, v_cur_name, 'open')
+    RETURNING id INTO v_new_cycle_id;
+
+    RETURN jsonb_build_object(
+      'cycle_id', v_new_cycle_id,
+      'name', v_cur_name,
+      'rolled_over', true
+    );
+  END IF;
+
+  v_match := regexp_match(
+    v_open_cycle.name,
+    '(?:Tháng[[:space:]]*)?([0-9]{1,2})[[:space:]]*/[[:space:]]*([0-9]{4})',
+    'i'
+  );
+
+  IF v_match IS NOT NULL
+    AND v_match[1]::INTEGER BETWEEN 1 AND 12
+    AND v_match[2]::INTEGER BETWEEN 2000 AND 2100 THEN
+    v_open_month := v_match[1]::INTEGER;
+    v_open_year := v_match[2]::INTEGER;
+  ELSE
+    v_fallback_ts := timezone('Asia/Ho_Chi_Minh', v_open_cycle.created_at);
+    v_open_month := EXTRACT(MONTH FROM v_fallback_ts)::INTEGER;
+    v_open_year := EXTRACT(YEAR FROM v_fallback_ts)::INTEGER;
+  END IF;
+
+  v_open_ym_val := v_open_year * 12 + v_open_month;
+
+  -- Chỉ tự nhảy khi tháng thực tế mới hơn kỳ đang mở (không lùi kỳ tương lai)
+  IF v_open_ym_val < v_cur_ym_val THEN
+    UPDATE public.settlement_cycles
+    SET status = 'closed', closed_at = COALESCE(closed_at, now())
+    WHERE id = v_open_cycle.id;
+
+    INSERT INTO public.settlement_cycles (room_id, name, status)
+    VALUES (p_room_id, v_cur_name, 'open')
+    RETURNING id INTO v_new_cycle_id;
+
+    RETURN jsonb_build_object(
+      'cycle_id', v_new_cycle_id,
+      'name', v_cur_name,
+      'rolled_over', true
+    );
+  END IF;
+
+  RETURN jsonb_build_object(
+    'cycle_id', v_open_cycle.id,
+    'name', v_open_cycle.name,
+    'rolled_over', false
+  );
+END;
+$$;
+
+-- 3.8. Lấy danh sách thiết bị đích nhận Web Push trong cùng phòng
 CREATE OR REPLACE FUNCTION public.get_room_push_subscriptions(
   p_room_id UUID,
   p_target_member_ids UUID[],
@@ -638,7 +742,7 @@ AS $$
     AND (p_include_self OR rm.user_id <> auth.uid());
 $$;
 
--- 3.8. Tự dọn thiết bị Push đã tắt quyền hoặc hết hạn (HTTP 404/410)
+-- 3.9. Tự dọn thiết bị Push đã tắt quyền hoặc hết hạn (HTTP 404/410)
 CREATE OR REPLACE FUNCTION public.remove_expired_push_subscription(p_endpoint TEXT)
 RETURNS VOID
 LANGUAGE plpgsql

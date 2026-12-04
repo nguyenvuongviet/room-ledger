@@ -107,3 +107,12 @@ body {
     0 -18px 50px rgba(15, 23, 42, 0.18),
     inset 0 1.5px 1px rgba(255, 255, 255, 1);
 }
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}

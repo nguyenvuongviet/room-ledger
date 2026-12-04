@@ -1,6 +1,12 @@
 import { clearLastRoomCookie } from "@/lib/cookies";
 import { createClient as createBrowserClient } from "@/lib/supabase/client";
+import {
+  compareYearMonth,
+  formatYearMonthKey,
+  parseCycleYearMonth,
+} from "@/lib/vietnam-time";
 import type {
+  CyclePendingSummary,
   ExpenseAuditLog,
   ExpenseGroupId,
   ExpenseItem,
@@ -9,6 +15,7 @@ import type {
   PaymentMethod,
   RoomInfo,
   RoomMember,
+  SettlementCycle,
 } from "@/types";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
@@ -26,10 +33,28 @@ interface RawExpenseRow {
   expense_splits?: ExpenseSplit[];
 }
 
+interface RawSummaryExpenseRow {
+  id: string;
+  cycle_id: string;
+  paid_by: string;
+  total_amount: number;
+  spent_at: string;
+  created_at: string;
+  expense_splits?: Array<{
+    member_id: string;
+    status: ExpenseSplit["status"];
+  }>;
+}
+
 export interface RoomSnapshotResult {
   room: RoomInfo | null;
   members: RoomMember[] | null;
+  cycles: SettlementCycle[];
+  activeCycleId: string;
   expenses: ExpenseItem[] | null;
+  cyclePendingSummaries: Record<string, CyclePendingSummary>;
+  monthlyTotalsByKey: Record<string, number>;
+  rolledOver: boolean;
   roomError: string | null;
   membersError: string | null;
   expensesError: string | null;
@@ -37,6 +62,8 @@ export interface RoomSnapshotResult {
 
 const MEMBER_COLUMNS =
   "id, room_id, user_id, display_name, role, is_away, away_until, bank_bin, bank_account_no, bank_account_name, left_at, created_at";
+
+const CYCLE_COLUMNS = "id, room_id, name, status, closed_at, created_at";
 
 const EXPENSE_COLUMNS =
   "id, room_id, cycle_id, paid_by, title, total_amount, receipt_url, spent_at, deleted_at, created_at, expense_splits(id, expense_id, member_id, amount, status, payment_method, paid_at, confirmed_at)";
@@ -48,15 +75,144 @@ function mapExpenseRows(rows: RawExpenseRow[]): ExpenseItem[] {
   }));
 }
 
+export function sortCyclesNewestFirst(
+  cycles: SettlementCycle[],
+): SettlementCycle[] {
+  return [...cycles].sort((a, b) => {
+    const ymDiff = compareYearMonth(
+      parseCycleYearMonth(b.name, b.created_at),
+      parseCycleYearMonth(a.name, a.created_at),
+    );
+    if (ymDiff !== 0) return ymDiff;
+    if (a.status === "open" && b.status !== "open") return -1;
+    if (b.status === "open" && a.status !== "open") return 1;
+    return (
+      new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+    );
+  });
+}
+
+function buildCycleSummaries(
+  summaryRows: RawSummaryExpenseRow[],
+  cycles: SettlementCycle[],
+  currentMemberId: string | null,
+): {
+  cyclePendingSummaries: Record<string, CyclePendingSummary>;
+  monthlyTotalsByKey: Record<string, number>;
+} {
+  const cycleMap = new Map(cycles.map((c) => [c.id, c]));
+  const cyclePendingSummaries: Record<string, CyclePendingSummary> = {};
+  const monthlyTotalsByKey: Record<string, number> = {};
+
+  for (const cycle of cycles) {
+    cyclePendingSummaries[cycle.id] = {
+      cycleId: cycle.id,
+      roomPendingCount: 0,
+      myPendingCount: 0,
+      myPayCount: 0,
+      myCollectCount: 0,
+    };
+  }
+
+  for (const row of summaryRows) {
+    const cycle = cycleMap.get(row.cycle_id);
+    if (cycle) {
+      const ym = parseCycleYearMonth(cycle.name, cycle.created_at);
+      const ymKey = formatYearMonthKey(ym);
+      monthlyTotalsByKey[ymKey] =
+        (monthlyTotalsByKey[ymKey] ?? 0) + row.total_amount;
+    }
+
+    const summary = cyclePendingSummaries[row.cycle_id];
+    if (!summary) continue;
+
+    for (const split of row.expense_splits ?? []) {
+      if (split.member_id === row.paid_by) continue;
+      if (split.status === "confirmed") continue;
+
+      summary.roomPendingCount += 1;
+
+      if (currentMemberId) {
+        if (split.member_id === currentMemberId) {
+          summary.myPendingCount += 1;
+          summary.myPayCount += 1;
+        } else if (row.paid_by === currentMemberId) {
+          summary.myPendingCount += 1;
+          summary.myCollectCount += 1;
+        }
+      }
+    }
+  }
+
+  return { cyclePendingSummaries, monthlyTotalsByKey };
+}
+
+export async function ensureCurrentMonthCycle(
+  supabase: SupabaseClient,
+  roomId: string,
+): Promise<{ cycleId: string | null; rolledOver: boolean }> {
+  try {
+    const { data, error } = await supabase.rpc("ensure_current_month_cycle", {
+      p_room_id: roomId,
+    });
+    if (error || !data || typeof data !== "object") {
+      return { cycleId: null, rolledOver: false };
+    }
+    const payload = data as { cycle_id?: string; rolled_over?: boolean };
+    return {
+      cycleId: payload.cycle_id ?? null,
+      rolledOver: Boolean(payload.rolled_over),
+    };
+  } catch {
+    return { cycleId: null, rolledOver: false };
+  }
+}
+
+export async function fetchExpensesForCycle(
+  supabase: SupabaseClient,
+  roomId: string,
+  cycleId: string,
+): Promise<{ expenses: ExpenseItem[] | null; error: string | null }> {
+  if (!cycleId) {
+    return { expenses: [], error: null };
+  }
+
+  const { data, error } = await supabase
+    .from("expenses")
+    .select(EXPENSE_COLUMNS)
+    .eq("room_id", roomId)
+    .eq("cycle_id", cycleId)
+    .is("deleted_at", null)
+    .order("spent_at", { ascending: false })
+    .order("created_at", { ascending: false });
+
+  return {
+    expenses: data ? mapExpenseRows(data as RawExpenseRow[]) : null,
+    error: error ? error.message : null,
+  };
+}
+
 export async function fetchRoomSnapshot(
   supabase: SupabaseClient,
   roomId: string,
+  options?: {
+    selectedCycleId?: string | null;
+    currentMemberId?: string | null;
+    currentUserId?: string | null;
+    runRollover?: boolean;
+  },
 ): Promise<RoomSnapshotResult> {
+  let rolledOver = false;
+  if (options?.runRollover !== false) {
+    const rolloverRes = await ensureCurrentMonthCycle(supabase, roomId);
+    rolledOver = rolloverRes.rolledOver;
+  }
+
   const [
     { data: roomData, error: roomErr },
     { data: membersData, error: membersErr },
-    { data: cycleData },
-    { data: expensesData, error: expensesErr },
+    { data: cyclesData },
+    { data: summaryRowsData },
   ] = await Promise.all([
     supabase
       .from("rooms")
@@ -70,32 +226,63 @@ export async function fetchRoomSnapshot(
       .order("created_at", { ascending: true }),
     supabase
       .from("settlement_cycles")
-      .select("id, status")
+      .select(CYCLE_COLUMNS)
       .eq("room_id", roomId)
-      .eq("status", "open")
-      .limit(1)
-      .maybeSingle(),
+      .order("created_at", { ascending: false }),
     supabase
       .from("expenses")
-      .select(EXPENSE_COLUMNS)
+      .select(
+        "id, cycle_id, paid_by, total_amount, spent_at, created_at, expense_splits(member_id, status)",
+      )
       .eq("room_id", roomId)
-      .is("deleted_at", null)
-      .order("spent_at", { ascending: false })
-      .order("created_at", { ascending: false }),
+      .is("deleted_at", null),
   ]);
 
-  // Open cycle is queried in parallel so snapshot stays fresh without stale closure dependencies
-  void cycleData;
+  const members = membersData ? (membersData as RoomMember[]) : null;
+  const sortedCycles = sortCyclesNewestFirst(
+    (cyclesData as SettlementCycle[] | null) ?? [],
+  );
+  const openCycle =
+    sortedCycles.find((c) => c.status === "open") ?? sortedCycles[0] ?? null;
+
+  const requestedCycleId = options?.selectedCycleId;
+  const hasRequestedCycle =
+    Boolean(requestedCycleId) &&
+    sortedCycles.some((c) => c.id === requestedCycleId);
+  const activeCycleId = hasRequestedCycle
+    ? requestedCycleId!
+    : (openCycle?.id ?? "");
+
+  const { expenses, error: expensesErr } = await fetchExpensesForCycle(
+    supabase,
+    roomId,
+    activeCycleId,
+  );
+
+  const resolvedCurrentMemberId =
+    options?.currentMemberId ??
+    (options?.currentUserId && members
+      ? (members.find((m) => m.user_id === options.currentUserId)?.id ?? null)
+      : null);
+
+  const { cyclePendingSummaries, monthlyTotalsByKey } = buildCycleSummaries(
+    (summaryRowsData as RawSummaryExpenseRow[] | null) ?? [],
+    sortedCycles,
+    resolvedCurrentMemberId,
+  );
 
   return {
     room: roomData ? (roomData as RoomInfo) : null,
-    members: membersData ? (membersData as RoomMember[]) : null,
-    expenses: expensesData
-      ? mapExpenseRows(expensesData as RawExpenseRow[])
-      : null,
+    members,
+    cycles: sortedCycles,
+    activeCycleId,
+    expenses,
+    cyclePendingSummaries,
+    monthlyTotalsByKey,
+    rolledOver,
     roomError: roomErr ? roomErr.message : null,
     membersError: membersErr ? membersErr.message : null,
-    expensesError: expensesErr ? expensesErr.message : null,
+    expensesError: expensesErr,
   };
 }
 

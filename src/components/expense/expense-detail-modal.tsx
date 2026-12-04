@@ -22,6 +22,7 @@ interface ExpenseDetailModalProps {
   actionSplitId: string | null;
   deletingId: string | null;
   deleteError: string | null;
+  canDelete?: boolean;
   onClose: () => void;
   onPaySplit: (split: ExpenseSplit, toMember: RoomMember | undefined) => void;
   onSplitAction: (split: ExpenseSplit, action: "confirm" | "reset") => void;
@@ -46,6 +47,7 @@ export function ExpenseDetailModal({
   actionSplitId,
   deletingId,
   deleteError,
+  canDelete = true,
   onClose,
   onPaySplit,
   onSplitAction,
@@ -227,24 +229,30 @@ export function ExpenseDetailModal({
           </div>
         )}
 
-        <button
-          type="button"
-          disabled={deletingId === expense.id}
-          onClick={() => onDeleteExpense(expense.id)}
-          className="flex w-full items-center justify-center gap-2 rounded-2xl border border-orange-200 bg-orange-50/90 px-4 py-3 text-sm font-semibold text-orange-600 transition-all hover:bg-orange-100 active:scale-[0.97] disabled:opacity-50"
-        >
-          {deletingId === expense.id ? (
-            <>
-              <Loader2 className="h-4 w-4 animate-spin" />
-              Đang xóa...
-            </>
-          ) : (
-            <>
-              <Trash2 className="h-4 w-4" />
-              Xóa khoản chi
-            </>
-          )}
-        </button>
+        {canDelete ? (
+          <button
+            type="button"
+            disabled={deletingId === expense.id}
+            onClick={() => onDeleteExpense(expense.id)}
+            className="flex w-full items-center justify-center gap-2 rounded-2xl border border-orange-200 bg-orange-50/90 px-4 py-3 text-sm font-semibold text-orange-600 transition-all hover:bg-orange-100 active:scale-[0.97] disabled:opacity-50"
+          >
+            {deletingId === expense.id ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Đang xóa...
+              </>
+            ) : (
+              <>
+                <Trash2 className="h-4 w-4" />
+                Xóa khoản chi
+              </>
+            )}
+          </button>
+        ) : (
+          <p className="rounded-2xl border border-slate-200/80 bg-slate-100/80 px-4 py-2.5 text-center text-xs font-medium text-slate-500">
+            Khoản chi thuộc kỳ cũ — chỉ hỗ trợ thanh toán & xác nhận công nợ
+          </p>
+        )}
       </div>
     </div>
   );

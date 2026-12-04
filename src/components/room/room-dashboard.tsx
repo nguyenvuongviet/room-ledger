@@ -4,12 +4,15 @@ import { ExpenseDetailModal } from "@/components/expense/expense-detail-modal";
 import { ExpenseSheet } from "@/components/expense/expense-sheet";
 import { PaymentSheet } from "@/components/payment/payment-sheet";
 import { useRoomData } from "@/components/room-data-provider";
+import { CycleSwitcherSheet } from "@/components/room/cycle-switcher-sheet";
 import { RoomSwitcherSheet } from "@/components/room-switcher-sheet";
 import { useIsClient } from "@/hooks";
+import { classifyExpenseGroup } from "@/lib/categories";
 import {
   formatPaymentMethod,
   formatShortDateTime,
   formatVND,
+  normalizeVietnameseText,
 } from "@/lib/format";
 import {
   isIosBrowserNotStandalone,
@@ -21,16 +24,21 @@ import {
 import { computeRoomBalances } from "@/lib/settlement";
 import { createClient } from "@/lib/supabase/client";
 import { fetchExpenseAuditLogs } from "@/lib/supabase/room-service";
+import {
+  formatMonthLabelPadded,
+  parseCycleYearMonth,
+} from "@/lib/vietnam-time";
 import type {
   ExpenseAuditLog,
+  ExpenseGroupId,
   ExpenseItem,
   ExpenseSplit,
   PaySplitItem,
   RoomMember,
 } from "@/types";
 import {
-  BarChart3,
   Bell,
+  Calendar,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -39,12 +47,25 @@ import {
   Plus,
   ReceiptText,
   RotateCcw,
+  Search,
   TrendingDown,
   TrendingUp,
   X,
 } from "lucide-react";
-import Link from "next/link";
 import { useMemo, useRef, useState } from "react";
+
+const PAGE_SIZE = 15;
+
+const DASHBOARD_FILTER_CHIPS: Array<{
+  id: "all" | ExpenseGroupId;
+  label: string;
+}> = [
+  { id: "all", label: "Tất cả" },
+  { id: "food", label: "Đi chợ" },
+  { id: "supplies", label: "Siêu thị" },
+  { id: "utilities", label: "Điện nước" },
+  { id: "other", label: "Khác" },
+];
 
 function getSplitTag(
   expense: ExpenseItem,
@@ -79,9 +100,16 @@ export function RoomDashboard() {
     myRooms,
     members,
     currentMember,
+    openCycle,
+    selectedCycleId,
+    selectedCycleLabel,
+    isViewingPastCycle,
+    cyclePendingSummaries,
+    loadingCycle,
     expenses,
     pushEnabled,
     setPushEnabled,
+    selectCycle,
     optimisticUpdateSplitStatus,
     optimisticBatchUpdateSplitStatus,
     optimisticDeleteExpense,
@@ -89,6 +117,15 @@ export function RoomDashboard() {
 
   const [sheetOpen, setSheetOpen] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [cycleSwitcherOpen, setCycleSwitcherOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState<"all" | ExpenseGroupId>(
+    "all",
+  );
+  const [paginationState, setPaginationState] = useState<{
+    resetKey: string;
+    count: number;
+  }>({ resetKey: "", count: PAGE_SIZE });
   const [promptDismissed, setPromptDismissed] = useState(false);
   const [enablingPush, setEnablingPush] = useState(false);
   const [selectedExpense, setSelectedExpense] = useState<ExpenseItem | null>(
@@ -115,11 +152,21 @@ export function RoomDashboard() {
 
   const auditRequestIdRef = useRef(0);
 
-  const currentMonthLabel = useMemo(() => {
-    if (!isClient) return "";
-    const now = new Date();
-    return `Tháng ${now.getMonth() + 1}/${now.getFullYear()}`;
-  }, [isClient]);
+  const openCycleLabel = openCycle
+    ? formatMonthLabelPadded(
+        parseCycleYearMonth(openCycle.name, openCycle.created_at),
+      )
+    : selectedCycleLabel;
+
+  const hasPastPendingDot = useMemo(
+    () =>
+      Object.entries(cyclePendingSummaries).some(
+        ([cycleId, summary]) =>
+          (!openCycle || cycleId !== openCycle.id) &&
+          summary.roomPendingCount > 0,
+      ),
+    [cyclePendingSummaries, openCycle],
+  );
 
   const showPushPrompt =
     isClient &&
@@ -149,6 +196,41 @@ export function RoomDashboard() {
     () => computeRoomBalances(members, expenses),
     [members, expenses],
   );
+
+  const normalizedQuery = useMemo(
+    () => normalizeVietnameseText(searchQuery),
+    [searchQuery],
+  );
+
+  const filteredUnsettledExpenses = useMemo(() => {
+    return unsettledExpenses.filter((exp) => {
+      if (categoryFilter !== "all" && classifyExpenseGroup(exp) !== categoryFilter) {
+        return false;
+      }
+      if (!normalizedQuery) return true;
+      const payerName = memberMap.get(exp.paid_by)?.display_name ?? "";
+      return (
+        normalizeVietnameseText(exp.title).includes(normalizedQuery) ||
+        normalizeVietnameseText(payerName).includes(normalizedQuery)
+      );
+    });
+  }, [unsettledExpenses, categoryFilter, normalizedQuery, memberMap]);
+
+  const paginationResetKey = `${selectedCycleId}|${categoryFilter}|${normalizedQuery}`;
+  const visibleCount =
+    paginationState.resetKey === paginationResetKey
+      ? paginationState.count
+      : PAGE_SIZE;
+  const visibleExpenses = useMemo(
+    () => filteredUnsettledExpenses.slice(0, visibleCount),
+    [filteredUnsettledExpenses, visibleCount],
+  );
+  const remainingExpenseCount =
+    filteredUnsettledExpenses.length - visibleExpenses.length;
+  const showFeedControls =
+    unsettledExpenses.length >= 6 ||
+    normalizedQuery.length > 0 ||
+    categoryFilter !== "all";
 
   const myBalance = balancesByMember.get(currentMember.id) ?? 0;
   const isPositive = myBalance >= 0;
@@ -251,16 +333,45 @@ export function RoomDashboard() {
             tuyến
           </p>
         </div>
-        {currentMonthLabel && (
-          <Link
-            href={`/room/${room.id}/stats`}
-            className="liquid-glass-pill inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold text-sky-600 transition-all duration-200 hover:bg-white active:scale-[0.97]"
-          >
-            <BarChart3 className="h-3.5 w-3.5" />
-            <span>{currentMonthLabel}</span>
-          </Link>
-        )}
+        <button
+          type="button"
+          onClick={() => setCycleSwitcherOpen(true)}
+          className={`liquid-glass-pill inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition-all duration-200 hover:bg-white active:scale-[0.97] ${
+            isViewingPastCycle
+              ? "bg-amber-50/90 text-amber-800 ring-1 ring-amber-200/80"
+              : "text-sky-600"
+          }`}
+        >
+          {loadingCycle ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <Calendar className="h-3.5 w-3.5" />
+          )}
+          <span className="tabular-nums">{selectedCycleLabel}</span>
+          {hasPastPendingDot && (
+            <span
+              className="h-1.5 w-1.5 rounded-full bg-amber-500"
+              title="Có kỳ cũ chưa chốt hết"
+            />
+          )}
+          <ChevronDown className="h-3.5 w-3.5 opacity-70" />
+        </button>
       </header>
+
+      {isViewingPastCycle && openCycle && (
+        <div className="mb-3 flex items-center justify-between gap-2 rounded-2xl border border-amber-200/80 bg-amber-50/80 px-3.5 py-2 text-xs text-amber-900">
+          <span className="min-w-0 truncate font-medium">
+            Đang xem lại kỳ <strong>{selectedCycleLabel}</strong>
+          </span>
+          <button
+            type="button"
+            onClick={() => void selectCycle(openCycle.id)}
+            className="shrink-0 rounded-xl bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white transition-all hover:bg-slate-800 active:scale-[0.97]"
+          >
+            Về {openCycleLabel}
+          </button>
+        </div>
+      )}
 
       {/* 1-Tap Push Prompt */}
       {showPushPrompt && (
@@ -391,7 +502,57 @@ export function RoomDashboard() {
           <h2 className="text-sm font-bold text-slate-800">
             Chi tiêu gần đây ({unsettledExpenses.length})
           </h2>
+          {(normalizedQuery || categoryFilter !== "all") && (
+            <span className="text-[11px] font-medium text-slate-500 tabular-nums">
+              {filteredUnsettledExpenses.length} kết quả
+            </span>
+          )}
         </div>
+
+        {showFeedControls && (
+          <div className="mb-3 space-y-2">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Tìm tên món hoặc người trả..."
+                className="glass-input w-full rounded-xl py-2 pl-8.5 pr-8 text-xs placeholder:text-slate-400"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery("")}
+                  aria-label="Xóa tìm kiếm"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-slate-400 hover:text-slate-700"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
+              {DASHBOARD_FILTER_CHIPS.map((chip) => {
+                const active = categoryFilter === chip.id;
+                return (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    onClick={() => setCategoryFilter(chip.id)}
+                    className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-semibold transition-all active:scale-[0.97] ${
+                      active
+                        ? "bg-slate-900 text-white shadow-xs"
+                        : "bg-white/75 text-slate-600 ring-1 ring-slate-200/80 hover:bg-white"
+                    }`}
+                  >
+                    {chip.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {unsettledExpenses.length === 0 ? (
           <div className="glass-card flex flex-col items-center justify-center px-5 py-10 text-center">
@@ -409,9 +570,25 @@ export function RoomDashboard() {
                 : 'Bấm nút "+ Thêm chi tiêu" bên dưới để ghi món đầu tiên trong 3 giây.'}
             </p>
           </div>
+        ) : filteredUnsettledExpenses.length === 0 ? (
+          <div className="glass-card flex flex-col items-center justify-center px-5 py-8 text-center">
+            <p className="text-sm font-semibold text-slate-700">
+              Không tìm thấy khoản chi phù hợp
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setSearchQuery("");
+                setCategoryFilter("all");
+              }}
+              className="mt-2.5 rounded-xl bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white active:scale-[0.97]"
+            >
+              Xóa bộ lọc
+            </button>
+          </div>
         ) : (
           <div className="space-y-3">
-            {unsettledExpenses.map((expense) => {
+            {visibleExpenses.map((expense) => {
               const payer = memberMap.get(expense.paid_by);
               const splitTag = getSplitTag(expense, memberMap, members.length);
               const isMyExpense = expense.paid_by === currentMember.id;
@@ -740,6 +917,21 @@ export function RoomDashboard() {
                 </div>
               );
             })}
+
+            {remainingExpenseCount > 0 && (
+              <button
+                type="button"
+                onClick={() =>
+                  setPaginationState({
+                    resetKey: paginationResetKey,
+                    count: visibleCount + PAGE_SIZE,
+                  })
+                }
+                className="flex w-full items-center justify-center rounded-2xl border border-white/80 bg-white/75 py-2.5 text-xs font-semibold text-slate-700 shadow-2xs transition-all hover:bg-white active:scale-[0.98]"
+              >
+                Xem thêm (còn {remainingExpenseCount} khoản)
+              </button>
+            )}
           </div>
         )}
       </section>
@@ -761,6 +953,11 @@ export function RoomDashboard() {
         onClose={() => setSwitcherOpen(false)}
       />
 
+      <CycleSwitcherSheet
+        open={cycleSwitcherOpen}
+        onClose={() => setCycleSwitcherOpen(false)}
+      />
+
       <ExpenseSheet open={sheetOpen} onClose={() => setSheetOpen(false)} />
 
       <PaymentSheet
@@ -779,6 +976,7 @@ export function RoomDashboard() {
         actionSplitId={busySplitAction?.splitId ?? null}
         deletingId={deletingId}
         deleteError={deleteError}
+        canDelete={!isViewingPastCycle}
         onClose={() => setSelectedExpense(null)}
         onPaySplit={(split, payer) => {
           if (!activeSelectedExpense) return;

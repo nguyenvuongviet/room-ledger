@@ -9,11 +9,19 @@ import {
 } from "@/lib/push-client";
 import { createClient } from "@/lib/supabase/client";
 import {
+  fetchExpensesForCycle,
   fetchRoomSnapshot,
   softDeleteExpenseRecord,
   updateSplitPaymentStatus,
 } from "@/lib/supabase/room-service";
+import {
+  formatMonthLabelPadded,
+  formatYearMonthKey,
+  getVietnamYearMonth,
+  parseCycleYearMonth,
+} from "@/lib/vietnam-time";
 import type {
+  CyclePendingSummary,
   ExpenseItem,
   ExpenseSplit,
   MyRoomSummary,
@@ -21,6 +29,7 @@ import type {
   RoomInfo,
   RoomInitialData,
   RoomMember,
+  SettlementCycle,
   SplitStatus,
 } from "@/types";
 import {
@@ -44,15 +53,34 @@ export interface BatchSplitActionResult {
   failedCount: number;
 }
 
+export interface PastCycleAlert {
+  cycle: SettlementCycle;
+  label: string;
+  myPendingCount: number;
+  myPayCount: number;
+  myCollectCount: number;
+}
+
 interface RoomDataContextValue {
   room: RoomInfo;
   myRooms: MyRoomSummary[];
   members: RoomMember[];
   activeMembers: RoomMember[];
   currentMember: RoomMember;
+  cycles: SettlementCycle[];
+  openCycle: SettlementCycle | null;
+  selectedCycleId: string;
+  selectedCycle: SettlementCycle | null;
+  selectedCycleLabel: string;
+  isViewingPastCycle: boolean;
+  loadingCycle: boolean;
+  cyclePendingSummaries: Record<string, CyclePendingSummary>;
+  pastCyclesWithMyPending: PastCycleAlert[];
+  monthlyTotalsByKey: Record<string, number>;
   expenses: ExpenseItem[];
   pushEnabled: boolean;
   setPushEnabled: (enabled: boolean) => void;
+  selectCycle: (cycleId: string) => Promise<void>;
   refreshRoomData: () => Promise<void>;
   notifyRoomUpdated: (reason?: string) => void;
   optimisticUpdateRoom: (patch: Partial<RoomInfo>) => void;
@@ -87,11 +115,31 @@ export function RoomDataProvider({
   const [room, setRoom] = useState<RoomInfo>(initialData.room);
   const [myRooms, setMyRooms] = useState<MyRoomSummary[]>(initialData.myRooms);
   const [members, setMembers] = useState<RoomMember[]>(initialData.members);
+  const [cycles, setCycles] = useState<SettlementCycle[]>(initialData.cycles);
+  const [selectedCycleId, setSelectedCycleId] = useState<string>(
+    initialData.activeCycleId,
+  );
   const [expenses, setExpenses] = useState<ExpenseItem[]>(initialData.expenses);
+  const [cyclePendingSummaries, setCyclePendingSummaries] = useState<
+    Record<string, CyclePendingSummary>
+  >(initialData.cyclePendingSummaries);
+  const [monthlyTotalsByKey, setMonthlyTotalsByKey] = useState<
+    Record<string, number>
+  >(initialData.monthlyTotalsByKey);
+  const [loadingCycle, setLoadingCycle] = useState(false);
   const [pushEnabled, setPushEnabled] = useState(false);
 
   const isRefreshingRef = useRef(false);
   const pendingRefreshRef = useRef(false);
+  const selectedCycleIdRef = useRef(selectedCycleId);
+  const prevOpenCycleIdRef = useRef(
+    initialData.cycles.find((c) => c.status === "open")?.id ??
+      initialData.activeCycleId,
+  );
+  const lastRolloverCheckRef = useRef<{ ymKey: string; ts: number } | null>(
+    null,
+  );
+  const cycleSwitchReqRef = useRef(0);
 
   useEffect(() => {
     setLastRoomCookie(room.id);
@@ -108,6 +156,63 @@ export function RoomDataProvider({
       initialData.members.find((m) => m.id === initialData.currentMemberId)!,
     [members, initialData.currentMemberId, initialData.members],
   );
+
+  const openCycle = useMemo(
+    () => cycles.find((c) => c.status === "open") ?? cycles[0] ?? null,
+    [cycles],
+  );
+
+  const selectedCycle = useMemo(
+    () =>
+      cycles.find((c) => c.id === selectedCycleId) ??
+      openCycle ??
+      null,
+    [cycles, selectedCycleId, openCycle],
+  );
+
+  const selectedCycleLabel = useMemo(() => {
+    if (!selectedCycle) {
+      return formatMonthLabelPadded(getVietnamYearMonth());
+    }
+    return formatMonthLabelPadded(
+      parseCycleYearMonth(selectedCycle.name, selectedCycle.created_at),
+    );
+  }, [selectedCycle]);
+
+  const isViewingPastCycle = Boolean(
+    openCycle && selectedCycle && selectedCycle.id !== openCycle.id,
+  );
+
+  const pastCyclesWithMyPending = useMemo<PastCycleAlert[]>(() => {
+    return cycles
+      .filter((c) => !openCycle || c.id !== openCycle.id)
+      .map((cycle) => {
+        const summary = cyclePendingSummaries[cycle.id];
+        return {
+          cycle,
+          label: formatMonthLabelPadded(
+            parseCycleYearMonth(cycle.name, cycle.created_at),
+          ),
+          myPendingCount: summary?.myPendingCount ?? 0,
+          myPayCount: summary?.myPayCount ?? 0,
+          myCollectCount: summary?.myCollectCount ?? 0,
+        };
+      })
+      .filter((item) => item.myPendingCount > 0);
+  }, [cycles, openCycle, cyclePendingSummaries]);
+
+  useEffect(() => {
+    selectedCycleIdRef.current = selectedCycleId;
+  }, [selectedCycleId]);
+
+  useEffect(() => {
+    if (!lastRolloverCheckRef.current) {
+      lastRolloverCheckRef.current = {
+        ymKey: formatYearMonthKey(getVietnamYearMonth()),
+        ts: Date.now(),
+      };
+    }
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -132,7 +237,23 @@ export function RoomDataProvider({
     isRefreshingRef.current = true;
     try {
       const supabase = createClient();
-      const snapshot = await fetchRoomSnapshot(supabase, room.id);
+      const now = Date.now();
+      const currentVnKey = formatYearMonthKey(getVietnamYearMonth());
+      const prevCheck = lastRolloverCheckRef.current;
+      const shouldRunRollover =
+        !prevCheck ||
+        prevCheck.ymKey !== currentVnKey ||
+        now - prevCheck.ts > 60_000;
+
+      if (shouldRunRollover) {
+        lastRolloverCheckRef.current = { ymKey: currentVnKey, ts: now };
+      }
+
+      const snapshot = await fetchRoomSnapshot(supabase, room.id, {
+        selectedCycleId: selectedCycleIdRef.current,
+        currentMemberId: currentMember.id,
+        runRollover: shouldRunRollover,
+      });
 
       if (!snapshot.roomError && snapshot.room) {
         const updated = snapshot.room;
@@ -150,8 +271,47 @@ export function RoomDataProvider({
         setMembers(snapshot.members);
       }
 
-      if (!snapshot.expensesError && snapshot.expenses) {
-        setExpenses(snapshot.expenses);
+      setCycles(snapshot.cycles);
+      setCyclePendingSummaries(snapshot.cyclePendingSummaries);
+      setMonthlyTotalsByKey(snapshot.monthlyTotalsByKey);
+
+      const newOpenCycle =
+        snapshot.cycles.find((c) => c.status === "open") ??
+        snapshot.cycles[0] ??
+        null;
+
+      // Auto-advance view if rollover created a new open cycle while user was on the previous open cycle
+      if (
+        newOpenCycle &&
+        prevOpenCycleIdRef.current &&
+        newOpenCycle.id !== prevOpenCycleIdRef.current &&
+        selectedCycleIdRef.current === prevOpenCycleIdRef.current
+      ) {
+        prevOpenCycleIdRef.current = newOpenCycle.id;
+        selectedCycleIdRef.current = newOpenCycle.id;
+        setSelectedCycleId(newOpenCycle.id);
+        const { expenses: newCycleExpenses } = await fetchExpensesForCycle(
+          supabase,
+          room.id,
+          newOpenCycle.id,
+        );
+        if (newCycleExpenses) {
+          setExpenses(newCycleExpenses);
+        }
+      } else {
+        if (newOpenCycle) {
+          prevOpenCycleIdRef.current = newOpenCycle.id;
+        }
+        if (
+          snapshot.activeCycleId &&
+          snapshot.activeCycleId !== selectedCycleIdRef.current
+        ) {
+          selectedCycleIdRef.current = snapshot.activeCycleId;
+          setSelectedCycleId(snapshot.activeCycleId);
+        }
+        if (!snapshot.expensesError && snapshot.expenses) {
+          setExpenses(snapshot.expenses);
+        }
       }
     } catch {
       // Preserve current state cleanly on transient network failures
@@ -162,7 +322,37 @@ export function RoomDataProvider({
         void refreshRef.current();
       }
     }
-  }, [room.id]);
+  }, [room.id, currentMember.id]);
+
+  const selectCycle = useCallback(
+    async (cycleId: string) => {
+      if (!cycleId || cycleId === selectedCycleIdRef.current) return;
+      const reqId = ++cycleSwitchReqRef.current;
+      selectedCycleIdRef.current = cycleId;
+      setSelectedCycleId(cycleId);
+      setLoadingCycle(true);
+
+      try {
+        const supabase = createClient();
+        const { expenses: nextExpenses, error } = await fetchExpensesForCycle(
+          supabase,
+          room.id,
+          cycleId,
+        );
+        if (cycleSwitchReqRef.current !== reqId) return;
+        if (!error && nextExpenses) {
+          setExpenses(nextExpenses);
+        }
+      } catch {
+        // Keep UI responsive; refreshRoomData will re-sync
+      } finally {
+        if (cycleSwitchReqRef.current === reqId) {
+          setLoadingCycle(false);
+        }
+      }
+    },
+    [room.id],
+  );
 
   const refreshRef = useRef(refreshRoomData);
   useEffect(() => {
@@ -569,9 +759,20 @@ export function RoomDataProvider({
       members,
       activeMembers,
       currentMember,
+      cycles,
+      openCycle,
+      selectedCycleId,
+      selectedCycle,
+      selectedCycleLabel,
+      isViewingPastCycle,
+      loadingCycle,
+      cyclePendingSummaries,
+      pastCyclesWithMyPending,
+      monthlyTotalsByKey,
       expenses,
       pushEnabled,
       setPushEnabled,
+      selectCycle,
       refreshRoomData,
       notifyRoomUpdated,
       optimisticUpdateRoom,
@@ -586,8 +787,19 @@ export function RoomDataProvider({
       members,
       activeMembers,
       currentMember,
+      cycles,
+      openCycle,
+      selectedCycleId,
+      selectedCycle,
+      selectedCycleLabel,
+      isViewingPastCycle,
+      loadingCycle,
+      cyclePendingSummaries,
+      pastCyclesWithMyPending,
+      monthlyTotalsByKey,
       expenses,
       pushEnabled,
+      selectCycle,
       refreshRoomData,
       notifyRoomUpdated,
       optimisticUpdateRoom,

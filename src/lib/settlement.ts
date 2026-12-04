@@ -283,6 +283,7 @@ export function groupExpensesByMonth(
 export function computeMonthlyStats(params: {
   activeExpenses: ExpenseItem[];
   prevExpenses: ExpenseItem[];
+  prevRoomSpendOverride?: number;
   members: RoomMember[];
   currentMemberId: string;
   activeYM: YearMonth;
@@ -292,6 +293,7 @@ export function computeMonthlyStats(params: {
   const {
     activeExpenses,
     prevExpenses,
+    prevRoomSpendOverride,
     members,
     currentMemberId,
     activeYM,
@@ -316,8 +318,12 @@ export function computeMonthlyStats(params: {
   }
 
   let prevRoomSpend = 0;
-  for (const exp of prevExpenses) {
-    prevRoomSpend += exp.total_amount;
+  if (typeof prevRoomSpendOverride === "number") {
+    prevRoomSpend = prevRoomSpendOverride;
+  } else {
+    for (const exp of prevExpenses) {
+      prevRoomSpend += exp.total_amount;
+    }
   }
 
   const pctDelta =

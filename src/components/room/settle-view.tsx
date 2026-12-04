@@ -2,31 +2,44 @@
 
 import { PaymentSheet } from "@/components/payment/payment-sheet";
 import { useRoomData } from "@/components/room-data-provider";
+import { CycleSwitcherSheet } from "@/components/room/cycle-switcher-sheet";
 import {
   formatPaymentMethod,
   formatShortDateTime,
   formatVND,
+  normalizeVietnameseText,
 } from "@/lib/format";
 import {
   computeSettleOverview,
   groupReceivablesByDebtor,
   groupUnpaidSplitsByReceiver,
 } from "@/lib/settlement";
+import {
+  formatMonthLabelPadded,
+  parseCycleYearMonth,
+} from "@/lib/vietnam-time";
 import type { ExpenseSplit, PaySplitItem, RoomMember } from "@/types";
 import {
+  AlertCircle,
   ArrowRight,
   BadgeCheck,
+  Calendar,
   Check,
   CheckCircle2,
+  ChevronDown,
   Layers,
   Loader2,
   RotateCcw,
+  Search,
   X,
 } from "lucide-react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { Suspense, useMemo, useState } from "react";
 
 type SettleTab = "pay" | "receive" | "done";
+
+const GROUP_PREVIEW_LIMIT = 5;
+const DONE_PAGE_SIZE = 15;
 
 interface DirectConfirmPrompt {
   debtorId: string;
@@ -50,6 +63,14 @@ function SettleViewContent() {
   const {
     members,
     currentMember,
+    openCycle,
+    selectedCycleId,
+    selectedCycleLabel,
+    isViewingPastCycle,
+    cyclePendingSummaries,
+    pastCyclesWithMyPending,
+    loadingCycle,
+    selectCycle,
     expenses,
     optimisticUpdateSplitStatus,
     optimisticBatchUpdateSplitStatus,
@@ -59,6 +80,18 @@ function SettleViewContent() {
     param: string | null;
     tab: SettleTab;
   } | null>(null);
+  const [cycleSwitcherOpen, setCycleSwitcherOpen] = useState(false);
+  const [expandedPayGroups, setExpandedPayGroups] = useState<
+    Record<string, boolean>
+  >({});
+  const [expandedReceiveGroups, setExpandedReceiveGroups] = useState<
+    Record<string, boolean>
+  >({});
+  const [doneSearch, setDoneSearch] = useState("");
+  const [donePagination, setDonePagination] = useState<{
+    resetKey: string;
+    count: number;
+  }>({ resetKey: "", count: DONE_PAGE_SIZE });
 
   const tab: SettleTab =
     manualTab?.param === tabParam ? manualTab.tab : parseSettleTab(tabParam);
@@ -117,6 +150,51 @@ function SettleViewContent() {
     [expenses, members, currentMember.id],
   );
 
+  const openCycleLabel = openCycle
+    ? formatMonthLabelPadded(
+        parseCycleYearMonth(openCycle.name, openCycle.created_at),
+      )
+    : selectedCycleLabel;
+
+  const hasPastPendingDot = useMemo(
+    () =>
+      Object.entries(cyclePendingSummaries).some(
+        ([cycleId, summary]) =>
+          (!openCycle || cycleId !== openCycle.id) &&
+          summary.roomPendingCount > 0,
+      ),
+    [cyclePendingSummaries, openCycle],
+  );
+
+  const normalizedDoneSearch = useMemo(
+    () => normalizeVietnameseText(doneSearch),
+    [doneSearch],
+  );
+
+  const filteredDoneItems = useMemo(() => {
+    if (!normalizedDoneSearch) return doneItems;
+    return doneItems.filter(({ split, expense }) => {
+      const payerName = memberMap.get(expense.paid_by)?.display_name ?? "";
+      const debtorName = memberMap.get(split.member_id)?.display_name ?? "";
+      return (
+        normalizeVietnameseText(expense.title).includes(normalizedDoneSearch) ||
+        normalizeVietnameseText(payerName).includes(normalizedDoneSearch) ||
+        normalizeVietnameseText(debtorName).includes(normalizedDoneSearch)
+      );
+    });
+  }, [doneItems, normalizedDoneSearch, memberMap]);
+
+  const doneResetKey = `${selectedCycleId}|${normalizedDoneSearch}`;
+  const doneVisibleCount =
+    donePagination.resetKey === doneResetKey
+      ? donePagination.count
+      : DONE_PAGE_SIZE;
+  const visibleDoneItems = useMemo(
+    () => filteredDoneItems.slice(0, doneVisibleCount),
+    [filteredDoneItems, doneVisibleCount],
+  );
+  const remainingDoneCount = filteredDoneItems.length - visibleDoneItems.length;
+
   const isAnyActionBusy = busyRowAction !== null || busyGroupKey !== null;
 
   function toggleSplitSelection(splitId: string) {
@@ -174,15 +252,91 @@ function SettleViewContent() {
 
   return (
     <div className="space-y-4 px-4 pt-5 pb-4">
-      <header>
-        <h1 className="text-lg font-bold tracking-tight text-slate-900">
-          Chốt sổ & Thanh toán
-        </h1>
-        <p className="text-xs text-slate-500">
-          Thanh toán lẻ hoặc trả gộp nhiều khoản qua Ngân hàng, MoMo, ZaloPay
-          hoặc Tiền mặt
-        </p>
+      <header className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <h1 className="text-lg font-bold tracking-tight text-slate-900">
+            Chốt sổ & Thanh toán
+          </h1>
+          <p className="text-xs text-slate-500">
+            Thanh toán lẻ hoặc trả gộp nhiều khoản qua Ngân hàng, MoMo, ZaloPay
+            hoặc Tiền mặt
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setCycleSwitcherOpen(true)}
+          className={`liquid-glass-pill inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition-all duration-200 hover:bg-white active:scale-[0.97] ${
+            isViewingPastCycle
+              ? "bg-amber-50/90 text-amber-800 ring-1 ring-amber-200/80"
+              : "text-sky-600"
+          }`}
+        >
+          {loadingCycle ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <Calendar className="h-3.5 w-3.5" />
+          )}
+          <span className="tabular-nums">{selectedCycleLabel}</span>
+          {hasPastPendingDot && (
+            <span
+              className="h-1.5 w-1.5 rounded-full bg-amber-500"
+              title="Có kỳ cũ chưa chốt hết"
+            />
+          )}
+          <ChevronDown className="h-3.5 w-3.5 opacity-70" />
+        </button>
       </header>
+
+      {isViewingPastCycle && openCycle && (
+        <div className="flex items-center justify-between gap-2 rounded-2xl border border-amber-200/80 bg-amber-50/80 px-3.5 py-2 text-xs text-amber-900">
+          <span className="min-w-0 truncate font-medium">
+            Đang xử lý công nợ kỳ <strong>{selectedCycleLabel}</strong>
+          </span>
+          <button
+            type="button"
+            onClick={() => void selectCycle(openCycle.id)}
+            className="shrink-0 rounded-xl bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white transition-all hover:bg-slate-800 active:scale-[0.97]"
+          >
+            Về {openCycleLabel}
+          </button>
+        </div>
+      )}
+
+      {!isViewingPastCycle &&
+        pastCyclesWithMyPending.length > 0 &&
+        (() => {
+          const alert = pastCyclesWithMyPending[0];
+          const totalOldPending = pastCyclesWithMyPending.reduce(
+            (sum, item) => sum + item.myPendingCount,
+            0,
+          );
+          const targetTab: SettleTab =
+            alert.myPayCount > 0 ? "pay" : "receive";
+
+          return (
+            <div className="flex items-center justify-between gap-2.5 rounded-2xl border border-amber-200/80 bg-amber-50/85 px-3.5 py-2.5 text-xs text-amber-900 shadow-2xs">
+              <div className="flex min-w-0 items-center gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0 text-amber-600" />
+                <p className="min-w-0 truncate font-medium">
+                  {pastCyclesWithMyPending.length === 1
+                    ? `Còn ${alert.myPendingCount} khoản từ ${alert.label} chưa chốt`
+                    : `Còn ${totalOldPending} khoản từ ${pastCyclesWithMyPending.length} kỳ trước (${alert.label}) chưa chốt`}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  await selectCycle(alert.cycle.id);
+                  handleSelectTab(targetTab);
+                }}
+                className="shrink-0 rounded-xl bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white transition-all hover:bg-slate-800 active:scale-[0.97]"
+              >
+                Xem ngay
+              </button>
+            </div>
+          );
+        })()}
 
       {/* Summary Cards */}
       <div className="grid grid-cols-2 gap-3">
@@ -377,62 +531,98 @@ function SettleViewContent() {
                     </button>
 
                     <div className="mt-3 divide-y divide-slate-200/60 border-t border-slate-200/60 pt-2">
-                      {group.items.map((item) => {
-                        const checked = !deselectedIds[item.split.id];
-                        return (
-                          <div
-                            key={item.split.id}
-                            className="flex items-center justify-between gap-2 py-2.5 first:pt-1 last:pb-0"
-                          >
-                            <button
-                              type="button"
-                              onClick={() => toggleSplitSelection(item.split.id)}
-                              className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
-                            >
-                              <span
-                                className={`flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-md border transition-colors ${
-                                  checked
-                                    ? "border-sky-600 bg-sky-600 text-white"
-                                    : "border-slate-300 bg-white/80"
-                                }`}
-                              >
-                                {checked && (
-                                  <Check className="h-3 w-3 stroke-3" />
-                                )}
-                              </span>
-                              <div className="min-w-0">
-                                <p className="truncate text-xs font-semibold text-slate-900">
-                                  {item.expense.title}
-                                </p>
-                                <p className="text-[11px] text-slate-400">
-                                  {formatShortDateTime(
-                                    item.expense.spent_at ||
-                                      item.expense.created_at,
-                                  )}
-                                </p>
-                              </div>
-                            </button>
+                      {(() => {
+                        const payGroupKey = `${selectedCycleId}:${group.receiverId}`;
+                        const isExpanded = Boolean(
+                          expandedPayGroups[payGroupKey],
+                        );
+                        const hasOverflow =
+                          group.items.length > GROUP_PREVIEW_LIMIT;
+                        const visiblePayItems =
+                          hasOverflow && !isExpanded
+                            ? group.items.slice(0, GROUP_PREVIEW_LIMIT)
+                            : group.items;
 
-                            <div className="flex shrink-0 items-center gap-2">
-                              <span className="text-xs font-bold text-slate-900 tabular-nums">
-                                {formatVND(item.split.amount)}
-                              </span>
+                        return (
+                          <>
+                            {visiblePayItems.map((item) => {
+                              const checked = !deselectedIds[item.split.id];
+                              return (
+                                <div
+                                  key={item.split.id}
+                                  className="flex items-center justify-between gap-2 py-2.5 first:pt-1 last:pb-0"
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      toggleSplitSelection(item.split.id)
+                                    }
+                                    className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                                  >
+                                    <span
+                                      className={`flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-md border transition-colors ${
+                                        checked
+                                          ? "border-sky-600 bg-sky-600 text-white"
+                                          : "border-slate-300 bg-white/80"
+                                      }`}
+                                    >
+                                      {checked && (
+                                        <Check className="h-3 w-3 stroke-3" />
+                                      )}
+                                    </span>
+                                    <div className="min-w-0">
+                                      <p className="truncate text-xs font-semibold text-slate-900">
+                                        {item.expense.title}
+                                      </p>
+                                      <p className="text-[11px] text-slate-400">
+                                        {formatShortDateTime(
+                                          item.expense.spent_at ||
+                                            item.expense.created_at,
+                                        )}
+                                      </p>
+                                    </div>
+                                  </button>
+
+                                  <div className="flex shrink-0 items-center gap-2">
+                                    <span className="text-xs font-bold text-slate-900 tabular-nums">
+                                      {formatVND(item.split.amount)}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setPayContext({
+                                          splits: [item],
+                                          toMember: group.receiver,
+                                        })
+                                      }
+                                      className="rounded-lg bg-slate-100/90 px-2 py-1 text-[11px] font-semibold text-slate-700 ring-1 ring-slate-200/80 hover:bg-slate-200/70 active:scale-[0.96]"
+                                    >
+                                      Trả lẻ
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })}
+
+                            {hasOverflow && (
                               <button
                                 type="button"
                                 onClick={() =>
-                                  setPayContext({
-                                    splits: [item],
-                                    toMember: group.receiver,
-                                  })
+                                  setExpandedPayGroups((prev) => ({
+                                    ...prev,
+                                    [payGroupKey]: !isExpanded,
+                                  }))
                                 }
-                                className="rounded-lg bg-slate-100/90 px-2 py-1 text-[11px] font-semibold text-slate-700 ring-1 ring-slate-200/80 hover:bg-slate-200/70 active:scale-[0.96]"
+                                className="mt-1 flex w-full items-center justify-center py-2 text-xs font-semibold text-sky-600 hover:text-sky-700"
                               >
-                                Trả lẻ
+                                {isExpanded
+                                  ? "Thu gọn"
+                                  : `Xem thêm ${group.items.length - GROUP_PREVIEW_LIMIT} khoản nữa`}
                               </button>
-                            </div>
-                          </div>
+                            )}
+                          </>
                         );
-                      })}
+                      })()}
                     </div>
                   </div>
                 );
@@ -603,96 +793,137 @@ function SettleViewContent() {
 
                   {/* Individual Expense Rows with Compact Icon Buttons */}
                   <div className="mt-3 divide-y divide-slate-200/60 border-t border-slate-200/60 pt-1">
-                    {group.allPendingSplits.map(({ split, expense }) => {
-                      const isClaimed = split.status === "claimed";
-                      const isConfirmSpinning =
-                        busyRowAction?.splitId === split.id &&
-                        busyRowAction.type === "confirm";
-                      const isResetSpinning =
-                        busyRowAction?.splitId === split.id &&
-                        busyRowAction.type === "reset";
+                    {(() => {
+                      const receiveGroupKey = `${selectedCycleId}:${group.debtorId}`;
+                      const isExpanded = Boolean(
+                        expandedReceiveGroups[receiveGroupKey],
+                      );
+                      const hasOverflow =
+                        group.allPendingSplits.length > GROUP_PREVIEW_LIMIT;
+                      const visiblePendingSplits =
+                        hasOverflow && !isExpanded
+                          ? group.allPendingSplits.slice(0, GROUP_PREVIEW_LIMIT)
+                          : group.allPendingSplits;
 
                       return (
-                        <div
-                          key={split.id}
-                          className="flex items-center justify-between gap-3 py-3 last:pb-0"
-                        >
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate text-sm font-semibold text-slate-900">
-                              {expense.title}
-                            </p>
+                        <>
+                          {visiblePendingSplits.map(({ split, expense }) => {
+                            const isClaimed = split.status === "claimed";
+                            const isConfirmSpinning =
+                              busyRowAction?.splitId === split.id &&
+                              busyRowAction.type === "confirm";
+                            const isResetSpinning =
+                              busyRowAction?.splitId === split.id &&
+                              busyRowAction.type === "reset";
 
-                            <div className="mt-1 flex items-center gap-1.5">
-                              {isClaimed ? (
-                                <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/12 px-2 py-0.5 text-[11px] font-medium text-amber-700 ring-1 ring-amber-500/20">
-                                  <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
-                                  {formatPaymentMethod(split.payment_method)}
-                                </span>
-                              ) : (
-                                <span className="inline-flex items-center rounded-full bg-slate-500/10 px-2 py-0.5 text-[11px] font-medium text-slate-600 ring-1 ring-slate-400/20">
-                                  Chưa báo trả
-                                </span>
-                              )}
-                            </div>
-                          </div>
-
-                          <div className="flex shrink-0 items-center gap-2.5">
-                            <span className="text-sm font-bold text-teal-600 tabular-nums">
-                              +{formatVND(split.amount)}
-                            </span>
-
-                            <div className="flex items-center gap-2">
-                              <button
-                                type="button"
-                                aria-label="Xác nhận đã nhận"
-                                title="Đã nhận"
-                                disabled={isAnyActionBusy}
-                                onClick={() => {
-                                  if (isClaimed) {
-                                    void handleConfirmSingle(split);
-                                  } else {
-                                    setDirectConfirmPrompt({
-                                      debtorId: group.debtorId,
-                                      debtorName,
-                                      splitIds: [split.id],
-                                      totalAmount: split.amount,
-                                      label: expense.title,
-                                    });
-                                  }
-                                }}
-                                className="flex h-9 w-9 items-center justify-center rounded-full bg-emerald-500/12 text-emerald-600 ring-1 ring-emerald-500/25 transition-all hover:bg-emerald-500 hover:text-white active:scale-90 disabled:opacity-50"
+                            return (
+                              <div
+                                key={split.id}
+                                className="flex items-center justify-between gap-3 py-3 last:pb-0"
                               >
-                                {isConfirmSpinning ? (
-                                  <Loader2 className="h-4 w-4 animate-spin" />
-                                ) : (
-                                  <Check className="h-4 w-4" strokeWidth={2.5} />
-                                )}
-                              </button>
+                                <div className="min-w-0 flex-1">
+                                  <p className="truncate text-sm font-semibold text-slate-900">
+                                    {expense.title}
+                                  </p>
 
-                              {isClaimed && (
-                                <button
-                                  type="button"
-                                  aria-label="Báo chưa nhận được tiền"
-                                  title="Chưa nhận"
-                                  disabled={isAnyActionBusy}
-                                  onClick={() => void handleResetClaimed(split)}
-                                  className="flex h-9 w-9 items-center justify-center rounded-full bg-rose-500/10 text-rose-600 ring-1 ring-rose-500/20 transition-all hover:bg-rose-500 hover:text-white active:scale-90 disabled:opacity-50"
-                                >
-                                  {isResetSpinning ? (
-                                    <Loader2 className="h-4 w-4 animate-spin" />
-                                  ) : (
-                                    <RotateCcw
-                                      className="h-4 w-4"
-                                      strokeWidth={2.25}
-                                    />
-                                  )}
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        </div>
+                                  <div className="mt-1 flex items-center gap-1.5">
+                                    {isClaimed ? (
+                                      <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/12 px-2 py-0.5 text-[11px] font-medium text-amber-700 ring-1 ring-amber-500/20">
+                                        <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+                                        {formatPaymentMethod(
+                                          split.payment_method,
+                                        )}
+                                      </span>
+                                    ) : (
+                                      <span className="inline-flex items-center rounded-full bg-slate-500/10 px-2 py-0.5 text-[11px] font-medium text-slate-600 ring-1 ring-slate-400/20">
+                                        Chưa báo trả
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <div className="flex shrink-0 items-center gap-2.5">
+                                  <span className="text-sm font-bold text-teal-600 tabular-nums">
+                                    +{formatVND(split.amount)}
+                                  </span>
+
+                                  <div className="flex items-center gap-2">
+                                    <button
+                                      type="button"
+                                      aria-label="Xác nhận đã nhận"
+                                      title="Đã nhận"
+                                      disabled={isAnyActionBusy}
+                                      onClick={() => {
+                                        if (isClaimed) {
+                                          void handleConfirmSingle(split);
+                                        } else {
+                                          setDirectConfirmPrompt({
+                                            debtorId: group.debtorId,
+                                            debtorName,
+                                            splitIds: [split.id],
+                                            totalAmount: split.amount,
+                                            label: expense.title,
+                                          });
+                                        }
+                                      }}
+                                      className="flex h-9 w-9 items-center justify-center rounded-full bg-emerald-500/12 text-emerald-600 ring-1 ring-emerald-500/25 transition-all hover:bg-emerald-500 hover:text-white active:scale-90 disabled:opacity-50"
+                                    >
+                                      {isConfirmSpinning ? (
+                                        <Loader2 className="h-4 w-4 animate-spin" />
+                                      ) : (
+                                        <Check
+                                          className="h-4 w-4"
+                                          strokeWidth={2.5}
+                                        />
+                                      )}
+                                    </button>
+
+                                    {isClaimed && (
+                                      <button
+                                        type="button"
+                                        aria-label="Báo chưa nhận được tiền"
+                                        title="Chưa nhận"
+                                        disabled={isAnyActionBusy}
+                                        onClick={() =>
+                                          void handleResetClaimed(split)
+                                        }
+                                        className="flex h-9 w-9 items-center justify-center rounded-full bg-rose-500/10 text-rose-600 ring-1 ring-rose-500/20 transition-all hover:bg-rose-500 hover:text-white active:scale-90 disabled:opacity-50"
+                                      >
+                                        {isResetSpinning ? (
+                                          <Loader2 className="h-4 w-4 animate-spin" />
+                                        ) : (
+                                          <RotateCcw
+                                            className="h-4 w-4"
+                                            strokeWidth={2.25}
+                                          />
+                                        )}
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
+
+                          {hasOverflow && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedReceiveGroups((prev) => ({
+                                  ...prev,
+                                  [receiveGroupKey]: !isExpanded,
+                                }))
+                              }
+                              className="flex w-full items-center justify-center pt-2.5 text-xs font-semibold text-sky-600 hover:text-sky-700"
+                            >
+                              {isExpanded
+                                ? "Thu gọn"
+                                : `Xem thêm ${group.allPendingSplits.length - GROUP_PREVIEW_LIMIT} khoản nữa`}
+                            </button>
+                          )}
+                        </>
                       );
-                    })}
+                    })()}
                   </div>
                 </div>
               );
@@ -704,57 +935,110 @@ function SettleViewContent() {
       {/* TAB 3: ĐÃ XONG */}
       {tab === "done" && (
         <div className="space-y-2.5">
+          {(doneItems.length > 10 || normalizedDoneSearch.length > 0) && (
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={doneSearch}
+                onChange={(e) => setDoneSearch(e.target.value)}
+                placeholder="Tìm giao dịch đã xong..."
+                className="glass-input w-full rounded-xl py-2 pl-8.5 pr-8 text-xs placeholder:text-slate-400"
+              />
+              {doneSearch && (
+                <button
+                  type="button"
+                  onClick={() => setDoneSearch("")}
+                  aria-label="Xóa tìm kiếm"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-slate-400 hover:text-slate-700"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          )}
+
           {doneItems.length === 0 ? (
             <div className="glass-card flex flex-col items-center px-5 py-10 text-center">
               <p className="text-sm font-semibold text-slate-700">
                 Chưa có giao dịch nào hoàn tất
               </p>
             </div>
+          ) : filteredDoneItems.length === 0 ? (
+            <div className="glass-card flex flex-col items-center px-5 py-8 text-center">
+              <p className="text-sm font-semibold text-slate-700">
+                Không tìm thấy giao dịch phù hợp
+              </p>
+              <button
+                type="button"
+                onClick={() => setDoneSearch("")}
+                className="mt-2 rounded-xl bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white"
+              >
+                Xóa tìm kiếm
+              </button>
+            </div>
           ) : (
-            doneItems.map(({ split, expense }) => {
-              const payer = memberMap.get(expense.paid_by);
-              const debtor = memberMap.get(split.member_id);
-              const isIncoming = expense.paid_by === currentMember.id;
+            <>
+              {visibleDoneItems.map(({ split, expense }) => {
+                const payer = memberMap.get(expense.paid_by);
+                const debtor = memberMap.get(split.member_id);
+                const isIncoming = expense.paid_by === currentMember.id;
 
-              return (
-                <div
-                  key={split.id}
-                  className="glass-card flex items-center justify-between gap-3 p-3.5"
-                >
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold text-slate-900">
-                      {expense.title}
-                    </p>
-                    <p className="mt-0.5 text-xs text-slate-500">
-                      {isIncoming
-                        ? `Nhận từ ${debtor?.display_name ?? "bạn"}${debtor?.left_at ? " (Đã rời)" : ""}`
-                        : `Đã trả ${payer?.display_name ?? "bạn"}${payer?.left_at ? " (Đã rời)" : ""}`}{" "}
-                      • {formatPaymentMethod(split.payment_method)}
-                    </p>
-                    {split.confirmed_at && (
-                      <p className="mt-0.5 text-[11px] text-slate-400">
-                        {formatShortDateTime(split.confirmed_at)}
+                return (
+                  <div
+                    key={split.id}
+                    className="glass-card flex items-center justify-between gap-3 p-3.5"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-slate-900">
+                        {expense.title}
                       </p>
-                    )}
-                  </div>
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        {isIncoming
+                          ? `Nhận từ ${debtor?.display_name ?? "bạn"}${debtor?.left_at ? " (Đã rời)" : ""}`
+                          : `Đã trả ${payer?.display_name ?? "bạn"}${payer?.left_at ? " (Đã rời)" : ""}`}{" "}
+                        • {formatPaymentMethod(split.payment_method)}
+                      </p>
+                      {split.confirmed_at && (
+                        <p className="mt-0.5 text-[11px] text-slate-400">
+                          {formatShortDateTime(split.confirmed_at)}
+                        </p>
+                      )}
+                    </div>
 
-                  <div className="shrink-0 text-right">
-                    <p
-                      className={`text-sm font-bold tabular-nums ${
-                        isIncoming ? "text-teal-600" : "text-slate-700"
-                      }`}
-                    >
-                      {isIncoming ? "+" : "-"}
-                      {formatVND(split.amount)}
-                    </p>
-                    <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-teal-600">
-                      <CheckCircle2 className="h-3 w-3" />
-                      Đã xong
-                    </span>
+                    <div className="shrink-0 text-right">
+                      <p
+                        className={`text-sm font-bold tabular-nums ${
+                          isIncoming ? "text-teal-600" : "text-slate-700"
+                        }`}
+                      >
+                        {isIncoming ? "+" : "-"}
+                        {formatVND(split.amount)}
+                      </p>
+                      <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-teal-600">
+                        <CheckCircle2 className="h-3 w-3" />
+                        Đã xong
+                      </span>
+                    </div>
                   </div>
-                </div>
-              );
-            })
+                );
+              })}
+
+              {remainingDoneCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDonePagination({
+                      resetKey: doneResetKey,
+                      count: doneVisibleCount + DONE_PAGE_SIZE,
+                    })
+                  }
+                  className="flex w-full items-center justify-center rounded-2xl border border-white/80 bg-white/75 py-2.5 text-xs font-semibold text-slate-700 shadow-2xs transition-all hover:bg-white active:scale-[0.98]"
+                >
+                  Xem thêm (còn {remainingDoneCount} khoản)
+                </button>
+              )}
+            </>
           )}
         </div>
       )}
@@ -839,6 +1123,11 @@ function SettleViewContent() {
         onClose={() => setPayContext(null)}
         splits={payContext?.splits ?? []}
         toMember={payContext?.toMember}
+      />
+
+      <CycleSwitcherSheet
+        open={cycleSwitcherOpen}
+        onClose={() => setCycleSwitcherOpen(false)}
       />
     </div>
   );

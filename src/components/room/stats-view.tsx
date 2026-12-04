@@ -5,20 +5,27 @@ import {
   CategoryDetailSheet,
   ExpenseGroupIcon,
 } from "@/components/room/category-detail-sheet";
+import { CycleSwitcherSheet } from "@/components/room/cycle-switcher-sheet";
 import { useIsClient } from "@/hooks";
 import { classifyExpenseGroup } from "@/lib/categories";
 import { formatCompactVND, formatVND } from "@/lib/format";
 import {
   computeMonthlyStats,
   getMonthKey,
-  groupExpensesByMonth,
   shiftMonth,
 } from "@/lib/settlement";
+import {
+  formatMonthLabelPadded,
+  getVietnamDateParts,
+  isSameYearMonth,
+  parseCycleYearMonth,
+} from "@/lib/vietnam-time";
 import type { ExpenseGroupId, YearMonth } from "@/types";
 import {
   Calendar,
-  ChevronLeft,
+  ChevronDown,
   ChevronRight,
+  Loader2,
   Plus,
   TrendingDown,
   TrendingUp,
@@ -29,48 +36,59 @@ import { useMemo, useState } from "react";
 
 export function StatsView() {
   const isClient = useIsClient();
-  const { room, members, currentMember, expenses } = useRoomData();
-  const [selected, setSelected] = useState<YearMonth | null>(null);
+  const {
+    room,
+    members,
+    currentMember,
+    cycles,
+    openCycle,
+    selectedCycleId,
+    selectedCycle,
+    isViewingPastCycle,
+    cyclePendingSummaries,
+    monthlyTotalsByKey,
+    loadingCycle,
+    selectCycle,
+    expenses,
+  } = useRoomData();
+
+  const [cycleSwitcherOpen, setCycleSwitcherOpen] = useState(false);
+  const [localEmptyState, setLocalEmptyState] = useState<{
+    cycleId: string;
+    ym: YearMonth;
+  } | null>(null);
   const [selectedGroupId, setSelectedGroupId] =
     useState<ExpenseGroupId | null>(null);
 
-  const nowInfo = useMemo(() => {
-    if (!isClient) return null;
-    const now = new Date();
-    return {
-      year: now.getFullYear(),
-      month: now.getMonth() + 1,
-      day: now.getDate(),
-    };
-  }, [isClient]);
+  const vnNow = useMemo(
+    () =>
+      isClient ? getVietnamDateParts() : { year: 2026, month: 12, day: 1 },
+    [isClient],
+  );
 
   const currentYM: YearMonth = useMemo(
-    () =>
-      nowInfo
-        ? { year: nowInfo.year, month: nowInfo.month }
-        : { year: 2026, month: 12 },
-    [nowInfo],
-  );
-  const activeYM: YearMonth = selected ?? currentYM;
-
-  const isCurrentMonth =
-    activeYM.year === currentYM.year && activeYM.month === currentYM.month;
-
-  const expensesByMonth = useMemo(
-    () => groupExpensesByMonth(expenses),
-    [expenses],
+    () => ({ year: vnNow.year, month: vnNow.month }),
+    [vnNow.year, vnNow.month],
   );
 
+  const selectedCycleYM: YearMonth = useMemo(() => {
+    if (!selectedCycle) return currentYM;
+    return parseCycleYearMonth(selectedCycle.name, selectedCycle.created_at);
+  }, [selectedCycle, currentYM]);
+
+  const localEmptyYM =
+    localEmptyState?.cycleId === selectedCycleId ? localEmptyState.ym : null;
+  const activeYM: YearMonth = localEmptyYM ?? selectedCycleYM;
+  const activeMonthLabel = formatMonthLabelPadded(activeYM);
+
+  const isCurrentVnMonth = isSameYearMonth(activeYM, currentYM);
   const activeExpenses = useMemo(
-    () => expensesByMonth.get(getMonthKey(activeYM)) ?? [],
-    [expensesByMonth, activeYM],
+    () => (localEmptyYM ? [] : expenses),
+    [localEmptyYM, expenses],
   );
 
   const prevYM = useMemo(() => shiftMonth(activeYM, -1), [activeYM]);
-  const prevExpenses = useMemo(
-    () => expensesByMonth.get(getMonthKey(prevYM)) ?? [],
-    [expensesByMonth, prevYM],
-  );
+  const prevRoomSpendOverride = monthlyTotalsByKey[getMonthKey(prevYM)] ?? 0;
 
   const {
     totalRoomSpend,
@@ -85,36 +103,84 @@ export function StatsView() {
     () =>
       computeMonthlyStats({
         activeExpenses,
-        prevExpenses,
+        prevExpenses: [],
+        prevRoomSpendOverride,
         members,
         currentMemberId: currentMember.id,
         activeYM,
-        isCurrentMonth,
-        currentDay: nowInfo?.day,
+        isCurrentMonth: isCurrentVnMonth,
+        currentDay: vnNow.day,
       }),
     [
       activeExpenses,
-      prevExpenses,
+      prevRoomSpendOverride,
       members,
       currentMember.id,
       activeYM,
-      isCurrentMonth,
-      nowInfo?.day,
+      isCurrentVnMonth,
+      vnNow.day,
     ],
   );
+
+  const cycleByMonthKey = useMemo(() => {
+    const map = new Map<string, (typeof cycles)[number]>();
+    for (const c of cycles) {
+      const key = getMonthKey(parseCycleYearMonth(c.name, c.created_at));
+      if (!map.has(key)) {
+        map.set(key, c);
+      }
+    }
+    return map;
+  }, [cycles]);
+
+  const anchorYM = openCycle
+    ? parseCycleYearMonth(openCycle.name, openCycle.created_at)
+    : currentYM;
 
   const sixMonthsTrend = useMemo(() => {
     const bars: Array<{ ym: YearMonth; key: string; total: number }> = [];
     for (let offset = -5; offset <= 0; offset++) {
-      const ym = shiftMonth(currentYM, offset);
+      const ym = shiftMonth(anchorYM, offset);
       const key = getMonthKey(ym);
-      const list = expensesByMonth.get(key) ?? [];
-      const total = list.reduce((acc, e) => acc + e.total_amount, 0);
+      const isSelectedSelectedCycle =
+        !localEmptyYM &&
+        isSameYearMonth(ym, selectedCycleYM) &&
+        activeExpenses.length > 0;
+      const total = isSelectedSelectedCycle
+        ? activeExpenses.reduce((acc, e) => acc + e.total_amount, 0)
+        : (monthlyTotalsByKey[key] ?? 0);
       bars.push({ ym, key, total });
     }
     const maxVal = Math.max(...bars.map((b) => b.total), 1);
     return { bars, maxVal };
-  }, [currentYM, expensesByMonth]);
+  }, [
+    anchorYM,
+    monthlyTotalsByKey,
+    localEmptyYM,
+    selectedCycleYM,
+    activeExpenses,
+  ]);
+
+  const hasPastPendingDot = useMemo(
+    () =>
+      Object.entries(cyclePendingSummaries).some(
+        ([cycleId, summary]) =>
+          (!openCycle || cycleId !== openCycle.id) &&
+          summary.roomPendingCount > 0,
+      ),
+    [cyclePendingSummaries, openCycle],
+  );
+
+  async function handleSelectMonthBar(ym: YearMonth) {
+    const targetKey = getMonthKey(ym);
+    const matchingCycle = cycleByMonthKey.get(targetKey);
+    if (matchingCycle) {
+      setLocalEmptyState(null);
+      await selectCycle(matchingCycle.id);
+    } else {
+      setLocalEmptyState({ cycleId: selectedCycleId, ym });
+    }
+  }
 
   const selectedGroupStat = useMemo(
     () => categoryStats.find((c) => c.id === selectedGroupId) ?? null,
@@ -143,28 +209,32 @@ export function StatsView() {
           <p className="text-xs text-slate-500">{room.name}</p>
         </div>
 
-        <div className="liquid-glass-pill flex items-center gap-1 rounded-full p-1">
-          <button
-            type="button"
-            onClick={() => setSelected(shiftMonth(activeYM, -1))}
-            aria-label="Tháng trước"
-            className="flex h-7 w-7 items-center justify-center rounded-full text-slate-600 transition-colors hover:bg-white active:scale-[0.95]"
-          >
-            <ChevronLeft className="h-4 w-4" />
-          </button>
-          <span className="min-w-23 text-center text-xs font-bold text-slate-800 tabular-nums">
-            Tháng {activeYM.month}/{activeYM.year}
-          </span>
-          <button
-            type="button"
-            disabled={isCurrentMonth}
-            onClick={() => setSelected(shiftMonth(activeYM, 1))}
-            aria-label="Tháng sau"
-            className="flex h-7 w-7 items-center justify-center rounded-full text-slate-600 transition-colors hover:bg-white active:scale-[0.95] disabled:opacity-30"
-          >
-            <ChevronRight className="h-4 w-4" />
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => {
+            setLocalEmptyState(null);
+            setCycleSwitcherOpen(true);
+          }}
+          className={`liquid-glass-pill inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition-all duration-200 hover:bg-white active:scale-[0.97] ${
+            isViewingPastCycle || localEmptyYM
+              ? "bg-amber-50/90 text-amber-800 ring-1 ring-amber-200/80"
+              : "text-sky-600"
+          }`}
+        >
+          {loadingCycle ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <Calendar className="h-3.5 w-3.5" />
+          )}
+          <span className="tabular-nums">{activeMonthLabel}</span>
+          {hasPastPendingDot && (
+            <span
+              className="h-1.5 w-1.5 rounded-full bg-amber-500"
+              title="Có kỳ cũ chưa chốt hết"
+            />
+          )}
+          <ChevronDown className="h-3.5 w-3.5 opacity-70" />
+        </button>
       </header>
 
       {/* 6-Month Interactive Trend Bar Chart */}
@@ -192,7 +262,7 @@ export function StatsView() {
               <button
                 key={bar.key}
                 type="button"
-                onClick={() => setSelected(bar.ym)}
+                onClick={() => void handleSelectMonthBar(bar.ym)}
                 className="group flex flex-col items-center gap-1.5 transition-all active:scale-[0.96]"
               >
                 <span
@@ -237,10 +307,13 @@ export function StatsView() {
             Bạn có thể quay về tháng hiện tại hoặc ghi thêm khoản chi mới.
           </p>
           <div className="mt-4 flex gap-2">
-            {!isCurrentMonth && (
+            {(isViewingPastCycle || localEmptyYM) && openCycle && (
               <button
                 type="button"
-                onClick={() => setSelected(currentYM)}
+                onClick={async () => {
+                  setLocalEmptyState(null);
+                  await selectCycle(openCycle.id);
+                }}
                 className="rounded-2xl border border-white/80 bg-white/80 px-4 py-2 text-xs font-semibold text-slate-700 transition-all active:scale-[0.97]"
               >
                 Về tháng hiện tại
@@ -431,8 +504,13 @@ export function StatsView() {
         expenses={selectedGroupExpenses}
         members={members}
         currentMemberId={currentMember.id}
-        monthLabel={`Tháng ${activeYM.month}/${activeYM.year}`}
+        monthLabel={activeMonthLabel}
         onClose={() => setSelectedGroupId(null)}
+      />
+
+      <CycleSwitcherSheet
+        open={cycleSwitcherOpen}
+        onClose={() => setCycleSwitcherOpen(false)}
       />
     </div>
   );

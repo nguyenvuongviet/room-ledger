@@ -1,17 +1,21 @@
 "use client";
 
 import { BankPicker } from "@/components/bank-picker";
+import { MonthPicker } from "@/components/ui/month-picker";
 import { useIsClient } from "@/hooks";
 import { setLastRoomCookie } from "@/lib/cookies";
 import { createClient } from "@/lib/supabase/client";
 import { signOutAndRedirect } from "@/lib/supabase/room-service";
 import {
+  formatCycleStorageName,
+  formatYearMonthKey,
+  getVietnamYearMonth,
+  parseYearMonthKey,
+} from "@/lib/vietnam-time";
+import {
   ArrowLeft,
   ArrowRight,
-  Calendar,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   CreditCard,
   Home,
   KeyRound,
@@ -19,19 +23,12 @@ import {
   LogOut,
   User,
   UserPlus,
-  X,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState, type FormEvent } from "react";
 
 type OnboardingTab = "create" | "join";
-
-const MONTHS = Array.from({ length: 12 }, (_, idx) => idx + 1);
-
-function formatCycleLabel(month: number, year: number): string {
-  return `Tháng ${month}/${year}`;
-}
 
 function extractRoomId(data: unknown): string | null {
   if (!data) return null;
@@ -76,40 +73,12 @@ function OnboardingContent() {
   const [bankAccountName, setBankAccountName] = useState("");
   const [showBankFields, setShowBankFields] = useState(false);
 
-  const clientNow = isClient ? new Date() : null;
-  const defaultMonth = clientNow ? clientNow.getMonth() + 1 : null;
-  const defaultYear = clientNow ? clientNow.getFullYear() : 2026;
-
   const [roomName, setRoomName] = useState("");
-  const [cycleNameDraft, setCycleNameDraft] = useState<string | null>(null);
-  const [selectedMonthOverride, setSelectedMonthOverride] = useState<
-    number | null
-  >(null);
-  const [selectedYearOverride, setSelectedYearOverride] = useState<
-    number | null
-  >(null);
-  const [monthPickerOpen, setMonthPickerOpen] = useState(false);
-
-  const selectedMonth = selectedMonthOverride ?? defaultMonth;
-  const selectedYear = selectedYearOverride ?? defaultYear;
-  const cycleName =
-    cycleNameDraft ??
-    (selectedMonth !== null
-      ? formatCycleLabel(selectedMonth, selectedYear)
-      : "");
-
-  function setSelectedYear(
-    next: number | ((prev: number) => number),
-  ): void {
-    setSelectedYearOverride((prev) => {
-      const base = prev ?? defaultYear;
-      return typeof next === "function" ? next(base) : next;
-    });
-  }
-
-  function setCycleName(value: string): void {
-    setCycleNameDraft(value);
-  }
+  const defaultCycleYM = isClient
+    ? formatYearMonthKey(getVietnamYearMonth())
+    : "2026-12";
+  const [cycleYMOverride, setCycleYMOverride] = useState<string | null>(null);
+  const selectedCycleYM = cycleYMOverride ?? defaultCycleYM;
 
   const [inviteCodeOverride, setInviteCodeOverride] = useState<{
     sig: string;
@@ -169,12 +138,6 @@ function OnboardingContent() {
     await signOutAndRedirect();
   }
 
-  function handleSelectMonth(month: number) {
-    setSelectedMonthOverride(month);
-    setCycleNameDraft(formatCycleLabel(month, selectedYear));
-    setMonthPickerOpen(false);
-  }
-
   async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError(null);
@@ -195,13 +158,9 @@ function OnboardingContent() {
 
       if (tab === "create") {
         const trimmedRoom = roomName.trim();
-        const fallbackNow = new Date();
-        const trimmedCycle =
-          cycleName.trim() ||
-          formatCycleLabel(
-            fallbackNow.getMonth() + 1,
-            fallbackNow.getFullYear(),
-          );
+        const ymParts =
+          parseYearMonthKey(selectedCycleYM) ?? getVietnamYearMonth();
+        const trimmedCycle = formatCycleStorageName(ymParts);
 
         if (!trimmedRoom) {
           setError("Vui lòng nhập tên phòng trọ.");
@@ -424,32 +383,16 @@ function OnboardingContent() {
 
               <div>
                 <label
-                  htmlFor="cycleName"
+                  htmlFor="cycleMonthPicker"
                   className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-500"
                 >
                   Kỳ chi tiêu đầu tiên
                 </label>
-                <div className="flex gap-2">
-                  <div className="group relative flex-1">
-                    <Calendar className="pointer-events-none absolute left-3.5 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-slate-600 transition-colors group-focus-within:text-[#007AFF]" />
-                    <input
-                      id="cycleName"
-                      type="text"
-                      required
-                      value={cycleName}
-                      onChange={(e) => setCycleName(e.target.value)}
-                      placeholder="VD: Tháng 12/2026"
-                      className="glass-input w-full rounded-xl py-2.5 pl-10 pr-3.5 text-sm placeholder:text-slate-400"
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setMonthPickerOpen(true)}
-                    className="shrink-0 rounded-xl border border-sky-200/80 bg-sky-50/80 px-3.5 py-2.5 text-xs font-semibold text-[#0066D6] transition-all hover:bg-sky-100/80 active:scale-[0.97]"
-                  >
-                    Chọn tháng
-                  </button>
-                </div>
+                <MonthPicker
+                  id="cycleMonthPicker"
+                  value={selectedCycleYM}
+                  onChange={(ymValue) => setCycleYMOverride(ymValue)}
+                />
               </div>
             </>
           ) : (
@@ -597,77 +540,6 @@ function OnboardingContent() {
           </button>
         </form>
       </div>
-
-      {/* Month Picker Modal */}
-      {monthPickerOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/20 backdrop-blur-md sm:items-center sm:p-4"
-          onClick={() => setMonthPickerOpen(false)}
-        >
-          <div
-            className="liquid-glass-sheet w-full max-w-md rounded-t-[28px] p-5 sm:rounded-[28px]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="mb-4 flex items-center justify-between">
-              <h3 className="text-base font-bold text-slate-900">
-                Chọn kỳ tháng
-              </h3>
-              <button
-                type="button"
-                onClick={() => setMonthPickerOpen(false)}
-                aria-label="Đóng"
-                className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-900/5 text-slate-500 hover:bg-slate-900/10"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="mb-4 flex items-center justify-between rounded-2xl bg-slate-900/5 px-3 py-2">
-              <button
-                type="button"
-                onClick={() => setSelectedYear((y) => y - 1)}
-                aria-label="Năm trước"
-                className="flex h-8 w-8 items-center justify-center rounded-xl bg-white text-slate-700 shadow-2xs hover:bg-slate-50"
-              >
-                <ChevronLeft className="h-4 w-4" />
-              </button>
-              <span className="text-sm font-bold text-slate-900">
-                Năm {selectedYear}
-              </span>
-              <button
-                type="button"
-                onClick={() => setSelectedYear((y) => y + 1)}
-                aria-label="Năm sau"
-                className="flex h-8 w-8 items-center justify-center rounded-xl bg-white text-slate-700 shadow-2xs hover:bg-slate-50"
-              >
-                <ChevronRight className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-3 gap-2">
-              {MONTHS.map((m) => {
-                const isActive =
-                  selectedMonth === m &&
-                  cycleName === formatCycleLabel(m, selectedYear);
-                return (
-                  <button
-                    key={m}
-                    type="button"
-                    onClick={() => handleSelectMonth(m)}
-                    className={`rounded-2xl py-2.5 text-sm font-semibold transition-all duration-200 active:scale-[0.97] ${
-                      isActive
-                        ? "bg-linear-to-b from-[#0A84FF] to-[#0066D6] text-white shadow-md shadow-blue-500/25"
-                        : "border border-white/80 bg-white/70 text-slate-700 hover:bg-white"
-                    }`}
-                  >
-                    Tháng {m}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      )}
     </main>
   );
 }

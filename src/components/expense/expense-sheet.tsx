@@ -12,6 +12,10 @@ import { triggerPushNotification } from "@/lib/push-client";
 import { splitAmountEqually } from "@/lib/settlement";
 import { createClient } from "@/lib/supabase/client";
 import { createExpenseWithSplits } from "@/lib/supabase/room-service";
+import {
+  formatMonthLabelPadded,
+  parseCycleYearMonth,
+} from "@/lib/vietnam-time";
 import type { ExpenseGroupId } from "@/types";
 import {
   Check,
@@ -55,11 +59,20 @@ function ExpenseSheetContent({ onClose }: { onClose: () => void }) {
     room,
     activeMembers,
     currentMember,
+    openCycle,
+    selectedCycleLabel,
+    isViewingPastCycle,
+    selectCycle,
     refreshRoomData,
     notifyRoomUpdated,
   } = useRoomData();
   const roomId = room.id;
   const currentMemberId = currentMember.id;
+  const openCycleLabel = openCycle
+    ? formatMonthLabelPadded(
+        parseCycleYearMonth(openCycle.name, openCycle.created_at),
+      )
+    : selectedCycleLabel;
 
   const itemCounterRef = useRef(1);
   const titleInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
@@ -379,6 +392,9 @@ function ExpenseSheetContent({ onClose }: { onClose: () => void }) {
         });
       }
 
+      if (isViewingPastCycle && openCycle) {
+        await selectCycle(openCycle.id);
+      }
       await refreshRoomData();
       notifyRoomUpdated("expense_created");
 
@@ -424,6 +440,23 @@ function ExpenseSheetContent({ onClose }: { onClose: () => void }) {
         <h2 className="mb-4 text-center text-base font-bold text-slate-900">
           Ghi khoản chi mới
         </h2>
+
+        {isViewingPastCycle && openCycle && (
+          <div className="mb-4 flex items-center justify-between gap-2.5 rounded-2xl border border-amber-200/80 bg-amber-50/85 px-3.5 py-2.5 text-xs text-amber-900">
+            <p className="min-w-0 leading-relaxed">
+              Bạn đang xem lại <strong>{selectedCycleLabel}</strong>. Khoản chi
+              mới sẽ được ghi vào kỳ hiện tại{" "}
+              <strong>({openCycleLabel})</strong>.
+            </p>
+            <button
+              type="button"
+              onClick={() => void selectCycle(openCycle.id)}
+              className="shrink-0 rounded-xl bg-slate-900 px-2.5 py-1.5 text-[11px] font-semibold text-white transition-all hover:bg-slate-800 active:scale-[0.97]"
+            >
+              Về {openCycleLabel}
+            </button>
+          </div>
+        )}
 
         {error && (
           <div className="mb-3 rounded-2xl border border-orange-200 bg-orange-50/90 px-3.5 py-2.5 text-sm text-orange-700">

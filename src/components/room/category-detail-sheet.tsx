@@ -12,6 +12,9 @@ import {
   X,
   Zap,
 } from "lucide-react";
+import { useState } from "react";
+
+const CATEGORY_PAGE_SIZE = 15;
 
 export function ExpenseGroupIcon({
   groupId,
@@ -43,7 +46,20 @@ export function CategoryDetailSheet({
   monthLabel,
   onClose,
 }: CategoryDetailSheetProps) {
+  const [paginationState, setPaginationState] = useState<{
+    resetKey: string;
+    count: number;
+  }>({ resetKey: "", count: CATEGORY_PAGE_SIZE });
+
   if (!group) return null;
+
+  const resetKey = `${group.id}|${monthLabel}`;
+  const visibleCount =
+    paginationState.resetKey === resetKey
+      ? paginationState.count
+      : CATEGORY_PAGE_SIZE;
+  const visibleExpenses = expenses.slice(0, visibleCount);
+  const remainingCount = expenses.length - visibleExpenses.length;
 
   const memberMap = new Map(members.map((m) => [m.id, m]));
 
@@ -107,7 +123,8 @@ export function CategoryDetailSheet({
               </p>
             </div>
           ) : (
-            expenses.map((exp) => {
+            <>
+              {visibleExpenses.map((exp) => {
               const payer = memberMap.get(exp.paid_by);
               const isMyExpense = exp.paid_by === currentMemberId;
               const confirmedCount = exp.splits.filter(
@@ -179,7 +196,23 @@ export function CategoryDetailSheet({
                   </div>
                 </div>
               );
-            })
+            })}
+
+              {remainingCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPaginationState({
+                      resetKey,
+                      count: visibleCount + CATEGORY_PAGE_SIZE,
+                    })
+                  }
+                  className="flex w-full items-center justify-center rounded-2xl border border-slate-200/80 bg-white/85 py-2.5 text-xs font-semibold text-slate-700 transition-all hover:bg-white active:scale-[0.98]"
+                >
+                  Xem thêm (còn {remainingCount} khoản)
+                </button>
+              )}
+            </>
           )}
         </div>
       </div>

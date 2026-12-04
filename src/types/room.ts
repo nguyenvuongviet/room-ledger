@@ -3,6 +3,24 @@ export type PaymentMethod = "bank" | "momo" | "cash";
 export type PaymentUiMethod = "bank" | "momo" | "zalopay" | "cash";
 export type MemberRole = "owner" | "member";
 export type ExpenseGroupId = "food" | "supplies" | "utilities" | "other";
+export type CycleStatus = "open" | "settling" | "closed";
+
+export interface SettlementCycle {
+  id: string;
+  room_id: string;
+  name: string;
+  status: CycleStatus;
+  closed_at: string | null;
+  created_at: string;
+}
+
+export interface CyclePendingSummary {
+  cycleId: string;
+  roomPendingCount: number;
+  myPendingCount: number;
+  myPayCount: number;
+  myCollectCount: number;
+}
 
 export interface RoomInfo {
   id: string;
@@ -114,7 +132,11 @@ export interface RoomInitialData {
   myRooms: MyRoomSummary[];
   members: RoomMember[];
   currentMemberId: string;
+  cycles: SettlementCycle[];
+  activeCycleId: string;
   expenses: ExpenseItem[];
+  cyclePendingSummaries: Record<string, CyclePendingSummary>;
+  monthlyTotalsByKey: Record<string, number>;
 }
 
 export interface ActionResult<T = undefined> {

@@ -45,7 +45,7 @@ async function RoomLayoutGuard({ children, params }: RoomLayoutProps) {
   }
 
   const [snapshot, myRooms] = await Promise.all([
-    fetchRoomSnapshot(supabase, roomId),
+    fetchRoomSnapshot(supabase, roomId, { currentUserId: user.id }),
     fetchMyActiveRooms(supabase, user.id),
   ]);
 
@@ -69,7 +69,11 @@ async function RoomLayoutGuard({ children, params }: RoomLayoutProps) {
         myRooms,
         members,
         currentMemberId: currentMember.id,
+        cycles: snapshot.cycles,
+        activeCycleId: snapshot.activeCycleId,
         expenses: snapshot.expenses ?? [],
+        cyclePendingSummaries: snapshot.cyclePendingSummaries,
+        monthlyTotalsByKey: snapshot.monthlyTotalsByKey,
       }}
     >
       <div className="relative min-h-dvh">
