@@ -399,7 +399,7 @@ export function ExpenseDetailModal({
                             <button
                               type="button"
                               onClick={() => onPaySplit(split, payer)}
-                              className="whitespace-nowrap rounded-lg bg-linear-to-r from-blue-600 via-indigo-600 to-violet-600 px-2 py-1 text-[11px] font-semibold text-white shadow-xs transition-all hover:brightness-105 active:scale-[0.97]"
+                              className="whitespace-nowrap rounded-lg bg-linear-to-r from-sky-500 via-blue-600 to-blue-700 px-2 py-1 text-[11px] font-semibold text-white shadow-xs transition-all hover:brightness-105 active:scale-[0.97]"
                             >
                               Trả ngay
                             </button>
@@ -635,7 +635,7 @@ export function ExpenseDetailModal({
                     ? "bg-rose-600 shadow-md shadow-rose-500/25 hover:bg-rose-700"
                     : activePrompt.kind === "confirm_unpaid"
                       ? "bg-linear-to-r from-teal-600 to-emerald-600 shadow-md shadow-teal-600/25 ring-1 ring-inset ring-white/20 hover:from-teal-700 hover:to-emerald-700"
-                      : "bg-linear-to-r from-blue-600 to-indigo-600 shadow-md shadow-blue-600/25 ring-1 ring-inset ring-white/20 hover:from-blue-700 hover:to-indigo-700"
+                      : "bg-linear-to-r from-sky-500 to-blue-600 shadow-md shadow-blue-600/25 ring-1 ring-inset ring-white/20 hover:from-sky-600 hover:to-blue-700"
                 }`}
               >
                 {isPromptBusy ? (

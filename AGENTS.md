@@ -49,7 +49,7 @@ src/
   │   ├── cookies.ts                    # LAST_ROOM_COOKIE_NAME ("sotro_last_room_id"), setLastRoomCookie, clearLastRoomCookie
   │   ├── date.ts                       # Single Source of Truth múi giờ Việt Nam (UTC+7): getVietnamDateParts, getVietnamYearMonth, getCurrentVNMonthYear, formatVNTime, formatVNShortDateTime, formatVNDayHeader, groupItemsByVNDay, formatMonthLabelPadded, formatCycleStorageName, parseCycleYearMonth, compareYearMonth, isSameYearMonth, formatYearMonthKey, parseYearMonthKey
   │   ├── finance.ts                    # Single Source of Truth tính toán tài chính & chia tiền: splitAmountEqually, computeRoomBalances, getExpenseActionSummary, getExpensePersonalImpact, computeSettleOverview, groupUnpaidSplitsByReceiver, groupReceivablesByDebtor, shiftMonth, getMonthKey, computeMonthlyStats
-  │   ├── format.ts                     # Single Source of Truth định dạng: formatVND, formatCompactVND, formatDotNumber, parseDigits, normalizeVietnameseText, PAYMENT_METHOD_LABELS, formatPaymentMethod, formatMemberName
+  │   ├── format.ts                     # Single Source of Truth định dạng & tính biểu thức tiền tệ: formatVND, formatCompactVND, formatDotNumber, parseDigits, hasAmountExpression, evaluateAmountExpression, formatCalculatorExpression, appendCalculatorToken, appendCalculatorOperator, backspaceCalculatorExpression, normalizeVietnameseText, PAYMENT_METHOD_LABELS, formatPaymentMethod, formatMemberName
   │   ├── push-client.ts                # Service Worker registration, VAPID push subscribe/unsubscribe, tryAutoSubscribePush, triggerPushNotification
   │   ├── vietqr.ts                     # sanitizeTransferText, generateVietQRString, buildVietQrImageUrl, buildVietQrProxyUrl, buildBankDeepLink, buildMomoLink, buildZaloPayLink, rasterizeProxyImageToPngBlob, saveQRImageFromUrl
   │   └── supabase/
@@ -66,7 +66,7 @@ src/
   │   ├── use-push-notifications.ts     # Trạng thái quyền Web Push, iOS A2HS notice, bật/tắt & test push
   │   └── use-room-realtime.ts          # Channel 2 lớp room-sync-${roomId}, setAuth, reconnect, visibility sync, SW PUSH_NAVIGATE
   ├── app/
-  │   ├── globals.css                   # Safe-area backdrop (#dde8f8), .no-scrollbar & Fintech Liquid Glass classes (.glass-card, .glass-input, .glass-dock [bg white/90 + blur 40px], .liquid-glass-pill, .liquid-glass-sheet)
+  │   ├── globals.css                   # Safe-area backdrop (#dde8f8) với radial glow thuần xanh dương/sky, .no-scrollbar & Fintech Liquid Glass classes (.glass-card, .glass-input, .glass-dock [bg white/90 + blur 40px], .liquid-glass-pill, .liquid-glass-sheet)
   │   ├── layout.tsx, manifest.ts
   │   ├── page.tsx                      # Điều hướng sotro_last_room_id / activeRooms[0] / /onboarding
   │   ├── login/page.tsx                # Đăng nhập / Đăng ký (hard reload window.location.replace)
@@ -104,22 +104,23 @@ src/
       ├── ui/
       │   ├── daily-group-section.tsx   # Accordion nhóm theo ngày + thẻ .glass-card divide-y dùng chung (Sổ chợ & Đã xong)
       │   ├── load-more-button.tsx      # Nút phân trang "Xem thêm (còn X ...)" dùng chung
-      │   ├── month-picker.tsx          # Component MonthPicker 1 chạm (active Ocean Blue, không cho nhập tay)
+      │   ├── month-picker.tsx          # Component MonthPicker 1 chạm (active Sky-Ocean Blue, không cho nhập tay)
       │   └── search-filter-bar.tsx     # Thanh tìm kiếm .glass-input + dải chip lọc ngang Ocean Blue dùng chung
       ├── bank-picker.tsx               # Sheet tìm & chọn ngân hàng / Ví MoMo / Ví ZaloPay
-      ├── room-bottom-nav.tsx           # Bottom dock nổi bật: scrim gradient đáy màn hình + pill kính mờ đặc (.glass-dock) + Ocean-Indigo active pill
+      ├── room-bottom-nav.tsx           # Bottom dock nổi bật: scrim gradient đáy màn hình + pill kính mờ đặc (.glass-dock) + Sky-Ocean Blue active pill
       ├── room-data-provider.tsx        # Context state + selectedCycleId / selectCycle / pastCyclesWithMyPending + optimistic updates (đồng bộ paid_at/confirmed_at) + Web Push + useRoomRealtime
-      ├── room-switcher-sheet.tsx       # Sheet chuyển nhanh nhiều phòng (z-50, Ocean Blue active card + nút "+ Tạo hoặc tham gia phòng mới" dẫn sang /onboarding)
+      ├── room-switcher-sheet.tsx       # Sheet chuyển nhanh nhiều phòng (z-50, Sky-Ocean Blue active card + nút "+ Tạo hoặc tham gia phòng mới" dẫn sang /onboarding)
       ├── room-top-header.tsx           # Header dùng chung cho cả 4 tab trong layout.tsx: bộ chuyển phòng + pill chuyển kỳ tháng (tự ẩn ở /settings)
       ├── expense/
-      │   ├── expense-sheet.tsx         # Sheet ghi 1 hoặc nhiều khoản chi + "+ Thêm khoản nữa" + chip/nhãn nhóm từ categories.ts + Web Push gộp theo người nợ
+      │   ├── amount-calculator-dock.tsx # Bàn phím máy tính dock đáy màn hình (5x4: 7-8-9 ÷ AC / 4-5-6 × Del / 1-2-3 − [=/OK] / 0-00 + [=/OK]) tự mở khi chạm ô Số tiền
+      │   ├── expense-sheet.tsx         # Sheet ghi 1 hoặc nhiều khoản chi (tách dòng Tên khoản chi + chọn 1 chạm 4 Danh mục [mặc định Chi tiêu khác]; ô Số tiền chỉ hiển thị tổng tiền sạch và mở AmountCalculatorDock khi chạm, kèm +5k/+10k/+20k/+50k/+100k) + "+ Thêm khoản nữa" + chọn thành viên chia đều / tùy chỉnh + Web Push gộp theo người nợ
       │   └── expense-detail-modal.tsx  # Chi tiết khoản chi: Trả ngay lẻ / Duyệt / Hoàn tác, xóa cứng/mềm + Nhật ký minh bạch
       ├── payment/
       │   ├── payment-sheet.tsx         # Hỗ trợ lẻ & gộp nhiều khoản (splits: PaySplitItem[]); 4 tab Ngân hàng / MoMo / ZaloPay / Tiền mặt
       │   ├── qr-info-card.tsx          # Toggle Xem/Ẩn QR + fallback QRCodeCanvas + copy từng dòng
       │   └── bank-app-grid.tsx         # Grid 12 app ngân hàng
       └── room/
-          ├── cycle-switcher-sheet.tsx  # Bottom Sheet (z-50) danh sách settlement_cycles (Ocean Blue kỳ đang chọn, badge "Hiện tại", chấm cam kỳ cũ còn nợ)
+          ├── cycle-switcher-sheet.tsx  # Bottom Sheet (z-50) danh sách settlement_cycles (Sky-Ocean Blue kỳ đang chọn, badge "Hiện tại", chấm cam kỳ cũ còn nợ)
           ├── category-detail-sheet.tsx # Liquid Glass Bottom Sheet chi tiết từng khoản thuộc nhóm chi tiêu (dùng usePagination + LoadMoreButton + mở ExpenseDetailModal)
           └── settings/
               ├── room-settings-view.tsx # Cài đặt phòng (tiêu đề gọn "Cài đặt phòng", đã gỡ thẻ chuyển phòng trùng): mã mời, thành viên, hồ sơ nhận tiền, thông báo đẩy, "Rời phòng này" & "Đăng xuất"
@@ -137,11 +138,13 @@ src/
    - `RoomTopHeader` đặt trực tiếp bên trong `RoomDataProvider` ở `layout.tsx` (`relative z-40 px-4 pt-5 pb-2`): bên trái là nút chuyển phòng (`{room.name}` + badge số phòng + `⌄` + `{activeMemberCount} thành viên • Sổ trọ trực tuyến`), bên phải là pill chuyển kỳ tháng (`Tháng MM/YYYY` + chấm cam kỳ cũ còn tồn + `⌄`, tự ẩn khi ở `/settings`).
    - Bấm tên phòng mở `RoomSwitcherSheet` (`z-50`, có nút `"+ Tạo hoặc tham gia phòng mới"` dẫn sang `/onboarding`); bấm pill tháng mở `CycleSwitcherSheet` (`z-50`).
    - Cả 4 route con dùng `pt-2`; Sổ chợ, Chốt sổ và Thống kê không có `<header>` tiêu đề phụ riêng, còn Cài đặt phòng giữ tiêu đề gọn `"Cài đặt phòng"` ngay trên `RoomInviteCard`.
-2. **Bảng màu CTA đồng bộ Ocean Blue & Teal-Emerald (Không dùng nút đen `bg-slate-900` lạc tông):**
-   - **Ocean Blue / Indigo (`from-blue-600 to-indigo-600`):** `"Trả gộp ngay →"`, `"Về {openCycleLabel}"`, `"Xem ngay"`, `"Xóa bộ lọc"`, `"Tạo hoặc tham gia phòng mới"`, `"Xác nhận hoàn tác"`, ô tháng đang chọn trong `MonthPicker`, thẻ kỳ đang chọn trong `CycleSwitcherSheet`, cùng gradient `from-blue-600 via-indigo-600 to-violet-600` cho các CTA chính (`+ Thêm chi tiêu`, `Thanh toán gộp`, Tab Segmented Control).
+2. **Bảng màu CTA đồng bộ thuần Sky / Ocean Blue & Teal-Emerald (Không dùng `violet`, `purple`, `indigo`, hoặc nút đen `bg-slate-900`):**
+   - **Sky / Ocean Blue (`from-sky-500 to-blue-600` & `from-sky-500 via-blue-600 to-blue-700`):**
+     - `from-sky-500 to-blue-600`: `"Trả gộp ngay →"`, `"Về {openCycleLabel}"`, `"Xem ngay"`, `"Xóa bộ lọc"`, `"Tạo hoặc tham gia phòng mới"`, `"Xác nhận hoàn tác"`, ô tháng đang chọn trong `MonthPicker`, thẻ kỳ đang chọn trong `CycleSwitcherSheet`, icon phòng đang chọn trong `RoomSwitcherSheet`, chip người ứng tiền & nút về kỳ đang mở trong `ExpenseSheet`.
+     - `from-sky-500 via-blue-600 to-blue-700`: các CTA chính (`+ Thêm chi tiêu`, `Thanh toán gộp`, Tab Segmented Control, `Trả ngay`, `Lưu ảnh QR`, `Lưu khoản chi`).
    - **Teal-Emerald (`from-teal-600 to-emerald-600`):** `"Duyệt ngay →"` ở Sổ chợ, `"Xác nhận đã nhận"` (duyệt gộp & duyệt trực tiếp trên `CollectTab` và `ExpenseDetailModal`).
    - **Chip lọc (`SearchFilterBar`):** dải cuộn ngang dùng `-mx-1 -my-1 px-1 py-1.5` kèm `ring-1 ring-inset` để không bị cắt lẹm viền/bóng; active `bg-blue-600 text-white`, inactive `bg-white/85 text-slate-600`.
-   - **Thanh điều hướng dưới cùng (`src/components/room-bottom-nav.tsx`, `src/app/globals.css`):** container scrim gradient đáy màn hình + `.glass-dock` + Ocean-Indigo active pill, nội dung trang giữ `pb-32`.
+   - **Thanh điều hướng dưới cùng (`src/components/room-bottom-nav.tsx`, `src/app/globals.css`):** container scrim gradient đáy màn hình + `.glass-dock` + Sky-Ocean Blue active pill (`rgba(14, 165, 233, 0.95) -> rgba(37, 99, 235, 0.96)`), nội dung trang giữ `pb-32`, nền `.app-backdrop` dùng các quầng radial thuần xanh dương/sky (`rgba(59, 130, 246, 0.24)`, `rgba(14, 165, 233, 0.2)`, `rgba(37, 99, 235, 0.24)`).
 3. **Số tiền, Căn thẳng cột & Bảng màu Sky + Slate:**
    - Tiền dương / sắp thu (`+`): `text-teal-600 font-bold tabular-nums`; tiền nợ / cần trả: `text-rose-600 font-bold tabular-nums`; tổng khoản chi: `text-slate-900 font-bold tabular-nums`.
    - Trong `ExpenseDetailModal`: cột bên phải cố định chiều rộng (`w-17 flex items-center justify-end gap-1.5`) giúp toàn bộ số tiền thẳng hàng.

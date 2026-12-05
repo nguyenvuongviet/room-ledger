@@ -194,7 +194,7 @@ export function MonthPicker({
                   onClick={() => handlePickMonth(m)}
                   className={`rounded-xl py-2 text-xs font-semibold transition-all duration-150 active:scale-[0.96] ${
                     isSelected
-                      ? "bg-linear-to-r from-blue-600 to-indigo-600 text-white shadow-sm shadow-blue-600/25"
+                      ? "bg-linear-to-r from-sky-500 to-blue-600 text-white shadow-sm shadow-blue-600/25"
                       : isCurrentVnMonth
                         ? "bg-sky-50/75 text-sky-700 ring-1 ring-sky-500/40 hover:bg-sky-100/80"
                         : "bg-slate-50/80 text-slate-700 hover:bg-slate-100"

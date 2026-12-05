@@ -57,9 +57,9 @@ export function RoomBottomNav({ roomId }: RoomBottomNavProps) {
                   item.isActive
                     ? {
                         background:
-                          "linear-gradient(135deg, rgba(37, 99, 235, 0.94) 0%, rgba(99, 102, 241, 0.9) 100%)",
+                          "linear-gradient(135deg, rgba(14, 165, 233, 0.95) 0%, rgba(37, 99, 235, 0.96) 100%)",
                         boxShadow:
-                          "0 6px 20px rgba(79, 70, 229, 0.32), inset 0 1px 1px rgba(255, 255, 255, 0.55)",
+                          "0 6px 20px rgba(37, 99, 235, 0.32), inset 0 1px 1px rgba(255, 255, 255, 0.55)",
                       }
                     : undefined
                 }

@@ -352,7 +352,7 @@ function PaymentSheetContent({
     if (!vietQrProxyUrl && !qrValue) return null;
     const baseStyle = qrSaved
       ? "border border-teal-200 bg-teal-500/12 text-teal-700 hover:bg-teal-500/18"
-      : "bg-linear-to-r from-blue-600 via-indigo-600 to-violet-600 text-white shadow-lg shadow-indigo-500/25 ring-1 ring-inset ring-white/25 hover:brightness-105";
+      : "bg-linear-to-r from-sky-500 via-blue-600 to-blue-700 text-white shadow-lg shadow-blue-600/25 ring-1 ring-inset ring-white/25 hover:brightness-105";
 
     return (
       <button

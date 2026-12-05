@@ -80,7 +80,7 @@ export function CycleSwitcherSheet({ open, onClose }: CycleSwitcherSheetProps) {
                 onClick={() => void handlePick(cycle.id)}
                 className={`flex w-full items-center justify-between gap-3 rounded-2xl border p-3.5 text-left transition-all active:scale-[0.98] ${
                   isSelected
-                    ? "border-blue-500/30 bg-linear-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-600/20"
+                    ? "border-blue-500/30 bg-linear-to-r from-sky-500 to-blue-600 text-white shadow-md shadow-blue-600/20"
                     : "border-slate-200/80 bg-white/80 text-slate-800 hover:bg-white"
                 }`}
               >

@@ -120,7 +120,7 @@ export function PayTab({
                   e.stopPropagation();
                   onPaySplits([singleItem], group.receiver);
                 }}
-                className="mt-3 flex w-full items-center justify-center rounded-2xl bg-linear-to-r from-blue-600 via-indigo-600 to-violet-600 px-4 py-2.5 text-xs font-semibold text-white shadow-lg shadow-indigo-500/25 ring-1 ring-inset ring-white/25 transition-all hover:brightness-105 active:scale-[0.98]"
+                className="mt-3 flex w-full items-center justify-center rounded-2xl bg-linear-to-r from-sky-500 via-blue-600 to-blue-700 px-4 py-2.5 text-xs font-semibold text-white shadow-lg shadow-blue-600/25 ring-1 ring-inset ring-white/25 transition-all hover:brightness-105 active:scale-[0.98]"
               >
                 Trả ngay {formatVND(singleItem.split.amount)}
               </button>
@@ -167,7 +167,7 @@ export function PayTab({
               type="button"
               disabled={selectedItems.length === 0}
               onClick={() => onPaySplits(selectedItems, group.receiver)}
-              className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-2xl bg-linear-to-r from-blue-600 via-indigo-600 to-violet-600 px-4 py-2.5 text-xs font-semibold text-white shadow-lg shadow-indigo-500/25 ring-1 ring-inset ring-white/25 transition-all hover:brightness-105 active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-slate-200 disabled:bg-none disabled:text-slate-400 disabled:shadow-none disabled:ring-0"
+              className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-2xl bg-linear-to-r from-sky-500 via-blue-600 to-blue-700 px-4 py-2.5 text-xs font-semibold text-white shadow-lg shadow-blue-600/25 ring-1 ring-inset ring-white/25 transition-all hover:brightness-105 active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-slate-200 disabled:bg-none disabled:text-slate-400 disabled:shadow-none disabled:ring-0"
             >
               <Layers className="h-3.5 w-3.5" />
               <span>

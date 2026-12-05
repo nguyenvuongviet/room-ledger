@@ -27,10 +27,10 @@ body {
   background-color: #dde8f8;
   background-image:
     radial-gradient(at 10% 26%, rgba(56, 189, 248, 0.34) 0px, transparent 50%),
-    radial-gradient(at 90% 28%, rgba(168, 85, 247, 0.24) 0px, transparent 48%),
-    radial-gradient(at 82% 62%, rgba(251, 113, 133, 0.22) 0px, transparent 48%),
+    radial-gradient(at 90% 28%, rgba(59, 130, 246, 0.24) 0px, transparent 48%),
+    radial-gradient(at 82% 62%, rgba(14, 165, 233, 0.2) 0px, transparent 48%),
     radial-gradient(at 18% 82%, rgba(45, 212, 191, 0.34) 0px, transparent 52%),
-    radial-gradient(at 72% 92%, rgba(59, 130, 246, 0.28) 0px, transparent 50%);
+    radial-gradient(at 72% 92%, rgba(37, 99, 235, 0.24) 0px, transparent 50%);
 }
 
 .glass-card {
@@ -110,4 +110,19 @@ body {
 
 .no-scrollbar::-webkit-scrollbar {
   display: none;
+}
+
+@keyframes dockSlideUp {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 24px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.animate-dock-slide-up {
+  animation: dockSlideUp 0.2s cubic-bezier(0.22, 1, 0.36, 1);
 }

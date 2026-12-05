@@ -83,7 +83,7 @@ export function RoomSwitcherSheet({ open, onClose }: RoomSwitcherSheetProps) {
                   <div
                     className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl ${
                       isCurrent
-                        ? "bg-linear-to-r from-blue-600 to-indigo-600 text-white shadow-sm shadow-blue-600/25"
+                        ? "bg-linear-to-r from-sky-500 to-blue-600 text-white shadow-sm shadow-blue-600/25"
                         : "bg-white text-slate-600"
                     }`}
                   >
@@ -118,7 +118,7 @@ export function RoomSwitcherSheet({ open, onClose }: RoomSwitcherSheetProps) {
           <button
             type="button"
             onClick={handleNavigateOnboarding}
-            className="flex w-full items-center justify-center gap-1.5 rounded-2xl bg-linear-to-r from-blue-600 to-indigo-600 px-4 py-3 text-xs font-semibold text-white shadow-md shadow-blue-600/25 ring-1 ring-inset ring-white/20 transition-all duration-200 hover:from-blue-700 hover:to-indigo-700 active:scale-[0.98]"
+            className="flex w-full items-center justify-center gap-1.5 rounded-2xl bg-linear-to-r from-sky-500 to-blue-600 px-4 py-3 text-xs font-semibold text-white shadow-md shadow-blue-600/25 ring-1 ring-inset ring-white/20 transition-all duration-200 hover:from-sky-600 hover:to-blue-700 active:scale-[0.98]"
           >
             <Plus className="h-4 w-4" />
             <span>Tạo hoặc tham gia phòng mới</span>

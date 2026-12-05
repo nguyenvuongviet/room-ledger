@@ -1,15 +1,23 @@
 "use client";
 
+import { AmountCalculatorDock } from "@/components/expense/amount-calculator-dock";
 import { useRoomData } from "@/components/room-data-provider";
 import {
   EXPENSE_GROUPS,
-  QUICK_CATEGORY_CHIPS,
-  classifyExpenseGroup,
   getExpenseGroupById,
 } from "@/lib/categories";
 import { formatMonthLabelPadded, parseCycleYearMonth } from "@/lib/date";
 import { splitAmountEqually } from "@/lib/finance";
-import { formatDotNumber, formatVND, parseDigits } from "@/lib/format";
+import {
+  appendCalculatorOperator,
+  appendCalculatorToken,
+  backspaceCalculatorExpression,
+  evaluateAmountExpression,
+  formatDotNumber,
+  formatVND,
+  hasAmountExpression,
+  parseDigits,
+} from "@/lib/format";
 import { triggerPushNotification } from "@/lib/push-client";
 import { createClient } from "@/lib/supabase/client";
 import { createExpenseWithSplits } from "@/lib/supabase/room-service";
@@ -23,7 +31,13 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { useMemo, useRef, useState, type FormEvent } from "react";
+import {
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+} from "react";
 
 interface ExpenseSheetProps {
   open: boolean;
@@ -35,16 +49,27 @@ interface DraftExpenseItem {
   title: string;
   amountText: string;
   groupId: ExpenseGroupId;
-  manualGroup?: boolean;
 }
 
 const QUICK_AMOUNTS = [
+  { label: "+5k", value: 5_000 },
   { label: "+10k", value: 10_000 },
+  { label: "+20k", value: 20_000 },
   { label: "+50k", value: 50_000 },
   { label: "+100k", value: 100_000 },
 ];
 
 type SplitMode = "equal" | "custom";
+
+function resolveAmountNumber(raw: string): number {
+  if (hasAmountExpression(raw)) {
+    return (
+      evaluateAmountExpression(raw, { allowIncompleteTrailingOp: true }) ??
+      parseDigits(raw)
+    );
+  }
+  return parseDigits(raw);
+}
 
 export function ExpenseSheet({ open, onClose }: ExpenseSheetProps) {
   if (!open) return null;
@@ -80,13 +105,10 @@ function ExpenseSheetContent({ onClose }: { onClose: () => void }) {
       title: "",
       amountText: "",
       groupId: "other",
-      manualGroup: false,
     },
   ]);
   const [focusedItemId, setFocusedItemId] = useState<string>("item-1");
-  const [groupPickerItemId, setGroupPickerItemId] = useState<string | null>(
-    null,
-  );
+  const [calculatorItemId, setCalculatorItemId] = useState<string | null>(null);
 
   const [paidBy, setPaidBy] = useState(currentMemberId);
   const [selectedIds, setSelectedIds] = useState<string[]>(() => {
@@ -108,7 +130,9 @@ function ExpenseSheetContent({ onClose }: { onClose: () => void }) {
   const activeFocusedId = items.some((i) => i.id === focusedItemId)
     ? focusedItemId
     : items[0].id;
-  const focusedItem = items.find((i) => i.id === activeFocusedId) ?? items[0];
+  const activeCalculatorItem = calculatorItemId
+    ? (items.find((i) => i.id === calculatorItemId) ?? null)
+    : null;
 
   const validItems = useMemo(
     () =>
@@ -116,7 +140,7 @@ function ExpenseSheetContent({ onClose }: { onClose: () => void }) {
         .map((item) => ({
           ...item,
           cleanTitle: item.title.trim(),
-          amount: parseDigits(item.amountText),
+          amount: resolveAmountNumber(item.amountText),
         }))
         .filter((item) => item.cleanTitle.length > 0 && item.amount > 0),
     [items],
@@ -127,7 +151,7 @@ function ExpenseSheetContent({ onClose }: { onClose: () => void }) {
     [validItems],
   );
 
-  const singleItemAmount = parseDigits(items[0]?.amountText ?? "");
+  const singleItemAmount = resolveAmountNumber(items[0]?.amountText ?? "");
   const effectiveSplitMode: SplitMode = isMultiMode ? "equal" : splitMode;
 
   const equalSplits = useMemo(
@@ -146,32 +170,103 @@ function ExpenseSheetContent({ onClose }: { onClose: () => void }) {
     updateItem(id, (curr) => ({
       ...curr,
       title: nextTitle,
-      groupId: curr.manualGroup
-        ? curr.groupId
-        : classifyExpenseGroup({ title: nextTitle }),
     }));
   }
 
-  function handleAmountChange(id: string, raw: string) {
-    const digits = parseDigits(raw);
-    updateItem(id, (curr) => ({
-      ...curr,
-      amountText: formatDotNumber(digits),
-    }));
+  function handleAmountKeyDown(
+    id: string,
+    e: KeyboardEvent<HTMLInputElement>,
+  ) {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+    if (/^[0-9]$/.test(e.key)) {
+      e.preventDefault();
+      updateItem(id, (curr) => ({
+        ...curr,
+        amountText: appendCalculatorToken(curr.amountText, e.key),
+      }));
+      return;
+    }
+
+    if (e.key === "k" || e.key === "K") {
+      e.preventDefault();
+      updateItem(id, (curr) => ({
+        ...curr,
+        amountText: appendCalculatorToken(curr.amountText, "000"),
+      }));
+      return;
+    }
+
+    const opMap: Record<string, "+" | "-" | "×" | "÷"> = {
+      "+": "+",
+      "-": "-",
+      "*": "×",
+      "/": "÷",
+    };
+    const mappedOp = opMap[e.key];
+    if (mappedOp) {
+      e.preventDefault();
+      updateItem(id, (curr) => ({
+        ...curr,
+        amountText: appendCalculatorOperator(curr.amountText, mappedOp),
+      }));
+      return;
+    }
+
+    if (e.key === "Backspace") {
+      e.preventDefault();
+      updateItem(id, (curr) => ({
+        ...curr,
+        amountText: backspaceCalculatorExpression(curr.amountText),
+      }));
+      return;
+    }
+
+    if (e.key === "Delete") {
+      e.preventDefault();
+      updateItem(id, (curr) => ({ ...curr, amountText: "" }));
+      return;
+    }
+
+    if (e.key === "=" || e.key === "Enter") {
+      const targetItem = items.find((it) => it.id === id);
+      if (e.key === "=" || (targetItem && hasAmountExpression(targetItem.amountText))) {
+        e.preventDefault();
+        handleResolveExpression(id);
+      }
+      return;
+    }
+
+    if (e.key === "Escape") {
+      e.preventDefault();
+      closeCalculator();
+    }
   }
 
-  function handleSelectChip(label: string, groupId: ExpenseGroupId) {
-    updateItem(activeFocusedId, (curr) => ({
-      ...curr,
-      title: label,
-      groupId,
-      manualGroup: false,
-    }));
+  function handleResolveExpression(id: string) {
+    updateItem(id, (curr) => {
+      if (!hasAmountExpression(curr.amountText)) return curr;
+      const result = evaluateAmountExpression(curr.amountText, {
+        allowIncompleteTrailingOp: true,
+      });
+      if (result === null) return curr;
+      return {
+        ...curr,
+        amountText: formatDotNumber(result),
+      };
+    });
+  }
+
+  function closeCalculator() {
+    if (calculatorItemId) {
+      handleResolveExpression(calculatorItemId);
+      setCalculatorItemId(null);
+    }
   }
 
   function handleAddQuickAmount(delta: number) {
     updateItem(activeFocusedId, (curr) => {
-      const nextVal = parseDigits(curr.amountText) + delta;
+      const nextVal = resolveAmountNumber(curr.amountText) + delta;
       return {
         ...curr,
         amountText: formatDotNumber(nextVal),
@@ -188,11 +283,10 @@ function ExpenseSheetContent({ onClose }: { onClose: () => void }) {
         title: "",
         amountText: "",
         groupId: "other",
-        manualGroup: false,
       },
     ]);
     setFocusedItemId(nextId);
-    setGroupPickerItemId(null);
+    closeCalculator();
     if (splitMode === "custom") {
       setSplitMode("equal");
     }
@@ -207,9 +301,6 @@ function ExpenseSheetContent({ onClose }: { onClose: () => void }) {
       const next = prev.filter((it) => it.id !== id);
       if (focusedItemId === id && next[0]) {
         setFocusedItemId(next[0].id);
-      }
-      if (groupPickerItemId === id) {
-        setGroupPickerItemId(null);
       }
       return next;
     });
@@ -416,8 +507,13 @@ function ExpenseSheetContent({ onClose }: { onClose: () => void }) {
       onClick={onClose}
     >
       <div
-        className="liquid-glass-sheet w-full max-w-md max-h-[92dvh] overflow-y-auto rounded-t-4xl px-5 pb-8 pt-3.5"
-        onClick={(e) => e.stopPropagation()}
+        className={`liquid-glass-sheet w-full max-w-md max-h-[92dvh] overflow-y-auto rounded-t-4xl px-5 pt-3.5 transition-[padding] duration-200 ${
+          activeCalculatorItem ? "pb-72" : "pb-8"
+        }`}
+        onClick={(e) => {
+          e.stopPropagation();
+          closeCalculator();
+        }}
       >
         {/* iOS Grabber */}
         <div className="mb-3 flex items-center justify-between">
@@ -447,7 +543,7 @@ function ExpenseSheetContent({ onClose }: { onClose: () => void }) {
             <button
               type="button"
               onClick={() => void selectCycle(openCycle.id)}
-              className="shrink-0 rounded-xl bg-linear-to-r from-blue-600 to-indigo-600 px-2.5 py-1.5 text-[11px] font-semibold text-white shadow-sm shadow-blue-600/20 ring-1 ring-inset ring-white/20 transition-all hover:from-blue-700 hover:to-indigo-700 active:scale-[0.97]"
+              className="shrink-0 rounded-xl bg-linear-to-r from-sky-500 to-blue-600 px-2.5 py-1.5 text-[11px] font-semibold text-white shadow-sm shadow-blue-600/20 ring-1 ring-inset ring-white/20 transition-all hover:from-sky-600 hover:to-blue-700 active:scale-[0.97]"
             >
               Về {openCycleLabel}
             </button>
@@ -466,8 +562,7 @@ function ExpenseSheetContent({ onClose }: { onClose: () => void }) {
             {items.map((item, idx) => {
               const isFocused = item.id === activeFocusedId;
               const groupDef = getExpenseGroupById(item.groupId);
-              const showGroupPicker = groupPickerItemId === item.id;
-              const amountNum = parseDigits(item.amountText);
+              const amountNum = resolveAmountNumber(item.amountText);
 
               return (
                 <div
@@ -479,30 +574,22 @@ function ExpenseSheetContent({ onClose }: { onClose: () => void }) {
                       : "border-slate-200/70 bg-slate-100/65"
                   }`}
                 >
-                  <div className="mb-2 flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5">
-                      {isMultiMode && (
+                  {isMultiMode && (
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
                         <span className="rounded-md bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-500 tabular-nums">
                           #{idx + 1}
                         </span>
-                      )}
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setFocusedItemId(item.id);
-                          setGroupPickerItemId((prev) =>
-                            prev === item.id ? null : item.id,
-                          );
-                        }}
-                        className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold transition-all active:scale-[0.97] ${groupDef.pillClass}`}
-                      >
-                        <Tag className="h-2.5 w-2.5" />
-                        <span>{groupDef.label}</span>
-                      </button>
-                    </div>
+                        {!isFocused && (
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${groupDef.pillClass}`}
+                          >
+                            <Tag className="h-2.5 w-2.5" />
+                            <span>{groupDef.label}</span>
+                          </span>
+                        )}
+                      </div>
 
-                    {isMultiMode && (
                       <button
                         type="button"
                         onClick={(e) => {
@@ -514,111 +601,169 @@ function ExpenseSheetContent({ onClose }: { onClose: () => void }) {
                       >
                         <X className="h-3.5 w-3.5" />
                       </button>
-                    )}
-                  </div>
+                    </div>
+                  )}
 
-                  {showGroupPicker && (
+                  <div className="space-y-2.5">
+                    <div>
+                      <label
+                        htmlFor={`${item.id}-title`}
+                        className="mb-1 block text-[11px] font-semibold tracking-wide text-slate-500"
+                      >
+                        Tên khoản chi
+                      </label>
+                      <input
+                        id={`${item.id}-title`}
+                        ref={(el) => {
+                          titleInputRefs.current[item.id] = el;
+                        }}
+                        type="text"
+                        autoFocus={idx === 0}
+                        value={item.title}
+                        onFocus={() => {
+                          setFocusedItemId(item.id);
+                          closeCalculator();
+                        }}
+                        onChange={(e) =>
+                          handleTitleChange(item.id, e.target.value)
+                        }
+                        placeholder={
+                          idx === 0
+                            ? "VD: Đi chợ rau thịt..."
+                            : "Tên món tiếp theo..."
+                        }
+                        className="glass-input w-full rounded-xl px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400"
+                      />
+                    </div>
+
+                    {isFocused && (
+                      <div>
+                        <span className="mb-1.5 block text-[11px] font-semibold tracking-wide text-slate-500">
+                          Danh mục
+                        </span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {EXPENSE_GROUPS.map((g) => {
+                            const isSelected = item.groupId === g.id;
+                            return (
+                              <button
+                                key={g.id}
+                                type="button"
+                                onMouseDown={(e) => e.preventDefault()}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  updateItem(item.id, (curr) => ({
+                                    ...curr,
+                                    groupId: g.id,
+                                  }));
+                                }}
+                                className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-all duration-150 active:scale-[0.97] ${
+                                  isSelected
+                                    ? `${g.pillClass} ring-1 ring-current/25`
+                                    : "border-white/90 bg-white/85 text-slate-600 hover:bg-white"
+                                }`}
+                              >
+                                <Tag className="h-2.5 w-2.5" />
+                                <span>{g.label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
                     <div
-                      className="mb-2.5 flex flex-wrap gap-1.5 rounded-xl border border-white bg-white/85 p-2"
                       onClick={(e) => e.stopPropagation()}
                     >
-                      {EXPENSE_GROUPS.map((g) => {
-                        const selected = item.groupId === g.id;
-                        return (
-                          <button
-                            key={g.id}
-                            type="button"
-                            onClick={() => {
-                              updateItem(item.id, (curr) => ({
-                                ...curr,
-                                groupId: g.id,
-                                manualGroup: true,
-                              }));
-                              setGroupPickerItemId(null);
-                            }}
-                            className={`rounded-lg border px-2 py-1 text-[11px] font-semibold transition-all ${
-                              selected
-                                ? `${g.pillClass} ring-1 ring-current/30`
-                                : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
-                            }`}
-                          >
-                            {g.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  <div className="flex items-center gap-2">
-                    <input
-                      ref={(el) => {
-                        titleInputRefs.current[item.id] = el;
-                      }}
-                      type="text"
-                      autoFocus={idx === 0}
-                      value={item.title}
-                      onFocus={() => setFocusedItemId(item.id)}
-                      onChange={(e) =>
-                        handleTitleChange(item.id, e.target.value)
-                      }
-                      placeholder={
-                        idx === 0
-                          ? "VD: Đi chợ rau thịt..."
-                          : "Tên món tiếp theo..."
-                      }
-                      className="glass-input min-w-0 flex-1 rounded-xl px-3 py-2 text-sm placeholder:text-slate-400"
-                    />
-
-                    <div className="relative w-28 shrink-0">
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        value={item.amountText}
-                        onFocus={() => setFocusedItemId(item.id)}
-                        onChange={(e) =>
-                          handleAmountChange(item.id, e.target.value)
-                        }
-                        placeholder="0"
-                        className="glass-input w-full rounded-xl py-2 pl-2.5 pr-5 text-right text-sm font-bold text-slate-900 tabular-nums placeholder:text-slate-300"
-                      />
-                      <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-400">
-                        đ
-                      </span>
-                    </div>
-                  </div>
-
-                  {isFocused && (
-                    <div className="mt-2 flex items-center gap-1.5">
-                      {QUICK_AMOUNTS.map((btn) => (
-                        <button
-                          key={btn.label}
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleAddQuickAmount(btn.value);
-                          }}
-                          className="rounded-lg border border-sky-200/80 bg-sky-50/85 px-2.5 py-1 text-[11px] font-semibold text-[#0066D6] transition-all hover:bg-sky-100/85 active:scale-[0.97]"
+                      <div className="mb-1 flex items-center justify-between gap-2">
+                        <label
+                          htmlFor={`${item.id}-amount`}
+                          className="text-[11px] font-semibold tracking-wide text-[#0066D6]"
                         >
-                          {btn.label}
-                        </button>
-                      ))}
-                      {amountNum > 0 && (
-                        <button
-                          type="button"
+                          Số tiền
+                        </label>
+                        {isFocused &&
+                          (amountNum > 0 || item.amountText.length > 0) && (
+                            <button
+                              type="button"
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                updateItem(item.id, (curr) => ({
+                                  ...curr,
+                                  amountText: "",
+                                }));
+                              }}
+                              className="text-[11px] font-medium text-slate-400 hover:text-slate-700"
+                            >
+                              Xóa tiền
+                            </button>
+                          )}
+                      </div>
+
+                      <div className="relative">
+                        <input
+                          id={`${item.id}-amount`}
+                          type="text"
+                          inputMode="none"
+                          value={amountNum > 0 ? formatDotNumber(amountNum) : ""}
+                          onFocus={(e) => {
+                            setFocusedItemId(item.id);
+                            setCalculatorItemId(item.id);
+                            e.currentTarget
+                              .closest(".rounded-2xl")
+                              ?.scrollIntoView({
+                                behavior: "smooth",
+                                block: "nearest",
+                              });
+                          }}
                           onClick={(e) => {
                             e.stopPropagation();
+                            setFocusedItemId(item.id);
+                            setCalculatorItemId(item.id);
+                          }}
+                          onKeyDown={(e) => handleAmountKeyDown(item.id, e)}
+                          onPaste={(e) => {
+                            e.preventDefault();
+                            const pasted = e.clipboardData.getData("text");
+                            const resolved = resolveAmountNumber(pasted);
                             updateItem(item.id, (curr) => ({
                               ...curr,
-                              amountText: "",
+                              amountText: formatDotNumber(resolved),
                             }));
                           }}
-                          className="ml-auto text-[11px] font-medium text-slate-400 hover:text-slate-700"
-                        >
-                          Xóa tiền
-                        </button>
+                          onChange={() => {}}
+                          placeholder="0"
+                          className={`glass-input w-full rounded-xl py-2 pl-3 pr-14 text-base font-bold text-slate-900 tabular-nums placeholder:text-slate-300 transition-all ${
+                            calculatorItemId === item.id
+                              ? "caret-transparent bg-white! border-[#007AFF]! ring-3 ring-sky-500/15"
+                              : ""
+                          }`}
+                        />
+                        <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-bold text-slate-500">
+                          VNĐ
+                        </span>
+                      </div>
+
+                      {isFocused && (
+                        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                          {QUICK_AMOUNTS.map((btn) => (
+                            <button
+                              key={btn.label}
+                              type="button"
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleAddQuickAmount(btn.value);
+                              }}
+                              className="rounded-lg border border-sky-200/80 bg-sky-50/85 px-2.5 py-1 text-[11px] font-semibold text-[#0066D6] transition-all hover:bg-sky-100/85 active:scale-[0.97]"
+                            >
+                              {btn.label}
+                            </button>
+                          ))}
+                        </div>
                       )}
                     </div>
-                  )}
+                  </div>
                 </div>
               );
             })}
@@ -631,32 +776,6 @@ function ExpenseSheetContent({ onClose }: { onClose: () => void }) {
               <Plus className="h-3.5 w-3.5" />
               <span>Thêm khoản nữa</span>
             </button>
-          </div>
-
-          {/* 1-Tap Category Chips (targets focused row) */}
-          <div>
-            <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500">
-              Gợi ý nhanh {isMultiMode ? "(áp dụng cho dòng đang chọn)" : ""}
-            </p>
-            <div className="flex flex-wrap gap-1.5">
-              {QUICK_CATEGORY_CHIPS.map((chip) => {
-                const isSelected = focusedItem.title === chip.label;
-                return (
-                  <button
-                    key={chip.label}
-                    type="button"
-                    onClick={() => handleSelectChip(chip.label, chip.groupId)}
-                    className={`rounded-full border px-2.5 py-1 text-xs font-medium transition-all duration-200 active:scale-[0.97] ${
-                      isSelected
-                        ? "border-[#007AFF] bg-sky-50 text-[#0066D6]"
-                        : "border-white/80 bg-white/70 text-slate-600 hover:bg-white"
-                    }`}
-                  >
-                    {chip.label}
-                  </button>
-                );
-              })}
-            </div>
           </div>
 
           {/* Payer 1-Tap Chips */}
@@ -843,7 +962,7 @@ function ExpenseSheetContent({ onClose }: { onClose: () => void }) {
             disabled={!canSubmit}
             className={`flex w-full items-center justify-center gap-2 rounded-2xl px-4 py-3.5 text-sm font-semibold transition-all duration-200 active:scale-[0.98] ${
               canSubmit
-                ? "bg-linear-to-r from-blue-600 via-indigo-600 to-violet-600 text-white shadow-lg shadow-indigo-500/25 ring-1 ring-inset ring-white/25 hover:brightness-105"
+                ? "bg-linear-to-r from-sky-500 via-blue-600 to-blue-700 text-white shadow-lg shadow-blue-600/25 ring-1 ring-inset ring-white/25 hover:brightness-105"
                 : "cursor-not-allowed bg-slate-200 text-slate-400 shadow-none"
             }`}
           >
@@ -862,6 +981,45 @@ function ExpenseSheetContent({ onClose }: { onClose: () => void }) {
           </button>
         </form>
       </div>
+
+      {activeCalculatorItem && (
+        <AmountCalculatorDock
+          expressionText={activeCalculatorItem.amountText}
+          hasExpression={hasAmountExpression(activeCalculatorItem.amountText)}
+          onAppendDigit={(token) =>
+            updateItem(activeCalculatorItem.id, (curr) => ({
+              ...curr,
+              amountText: appendCalculatorToken(curr.amountText, token),
+            }))
+          }
+          onAppendOperator={(op) =>
+            updateItem(activeCalculatorItem.id, (curr) => ({
+              ...curr,
+              amountText: appendCalculatorOperator(curr.amountText, op),
+            }))
+          }
+          onBackspace={() =>
+            updateItem(activeCalculatorItem.id, (curr) => ({
+              ...curr,
+              amountText: backspaceCalculatorExpression(curr.amountText),
+            }))
+          }
+          onClear={() =>
+            updateItem(activeCalculatorItem.id, (curr) => ({
+              ...curr,
+              amountText: "",
+            }))
+          }
+          onOkOrEvaluate={() => {
+            if (hasAmountExpression(activeCalculatorItem.amountText)) {
+              handleResolveExpression(activeCalculatorItem.id);
+            } else {
+              setCalculatorItemId(null);
+            }
+          }}
+          onClose={closeCalculator}
+        />
+      )}
     </div>
   );
 }

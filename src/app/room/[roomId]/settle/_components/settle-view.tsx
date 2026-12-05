@@ -207,7 +207,7 @@ function SettleViewContent() {
           <button
             type="button"
             onClick={() => void selectCycle(openCycle.id)}
-            className="shrink-0 rounded-xl bg-linear-to-r from-blue-600 to-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm shadow-blue-600/20 ring-1 ring-inset ring-white/20 transition-all hover:from-blue-700 hover:to-indigo-700 active:scale-[0.97]"
+            className="shrink-0 rounded-xl bg-linear-to-r from-sky-500 to-blue-600 px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm shadow-blue-600/20 ring-1 ring-inset ring-white/20 transition-all hover:from-sky-600 hover:to-blue-700 active:scale-[0.97]"
           >
             Về {openCycleLabel}
           </button>
@@ -240,7 +240,7 @@ function SettleViewContent() {
                   await selectCycle(alert.cycle.id);
                   handleSelectTab(targetTab);
                 }}
-                className="shrink-0 rounded-xl bg-linear-to-r from-blue-600 to-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm shadow-blue-600/20 ring-1 ring-inset ring-white/20 transition-all hover:from-blue-700 hover:to-indigo-700 active:scale-[0.97]"
+                className="shrink-0 rounded-xl bg-linear-to-r from-sky-500 to-blue-600 px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm shadow-blue-600/20 ring-1 ring-inset ring-white/20 transition-all hover:from-sky-600 hover:to-blue-700 active:scale-[0.97]"
               >
                 Xem ngay
               </button>
@@ -282,7 +282,7 @@ function SettleViewContent() {
           onClick={() => handleSelectTab("pay")}
           className={`rounded-full py-2 text-xs font-semibold transition-all duration-200 active:scale-[0.97] ${
             tab === "pay"
-              ? "bg-linear-to-r from-blue-600 via-indigo-600 to-violet-600 text-white shadow-md shadow-indigo-500/25 ring-1 ring-inset ring-white/25"
+              ? "bg-linear-to-r from-sky-500 via-blue-600 to-blue-700 text-white shadow-md shadow-blue-600/25 ring-1 ring-inset ring-white/25"
               : "text-slate-600 hover:text-slate-900"
           }`}
         >
@@ -293,7 +293,7 @@ function SettleViewContent() {
           onClick={() => handleSelectTab("receive")}
           className={`rounded-full py-2 text-xs font-semibold transition-all duration-200 active:scale-[0.97] ${
             tab === "receive"
-              ? "bg-linear-to-r from-blue-600 via-indigo-600 to-violet-600 text-white shadow-md shadow-indigo-500/25 ring-1 ring-inset ring-white/25"
+              ? "bg-linear-to-r from-sky-500 via-blue-600 to-blue-700 text-white shadow-md shadow-blue-600/25 ring-1 ring-inset ring-white/25"
               : "text-slate-600 hover:text-slate-900"
           }`}
         >
@@ -304,7 +304,7 @@ function SettleViewContent() {
           onClick={() => handleSelectTab("done")}
           className={`rounded-full py-2 text-xs font-semibold transition-all duration-200 active:scale-[0.97] ${
             tab === "done"
-              ? "bg-linear-to-r from-blue-600 via-indigo-600 to-violet-600 text-white shadow-md shadow-indigo-500/25 ring-1 ring-inset ring-white/25"
+              ? "bg-linear-to-r from-sky-500 via-blue-600 to-blue-700 text-white shadow-md shadow-blue-600/25 ring-1 ring-inset ring-white/25"
               : "text-slate-600 hover:text-slate-900"
           }`}
         >
