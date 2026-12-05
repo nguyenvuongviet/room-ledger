@@ -11,7 +11,7 @@ export interface ExpenseGroupDef {
   pillClass: string;
 }
 
-export interface QuickCategoryChip {
+interface QuickCategoryChip {
   label: string;
   groupId: ExpenseGroupId;
 }
@@ -195,9 +195,7 @@ const SORTED_KEYWORD_RULES: Array<{
       groupId,
       // Use whole-word boundaries on short tokens (<= 3 chars) to prevent false positives
       regex:
-        keyword.length <= 3
-          ? new RegExp(`(?:^|\\s)${keyword}(?:$|\\s)`)
-          : null,
+        keyword.length <= 3 ? new RegExp(`(?:^|\\s)${keyword}(?:$|\\s)`) : null,
     })),
   )
   .sort((a, b) => b.keyword.length - a.keyword.length);

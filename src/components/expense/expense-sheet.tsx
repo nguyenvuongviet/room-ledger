@@ -7,15 +7,12 @@ import {
   classifyExpenseGroup,
   getExpenseGroupById,
 } from "@/lib/categories";
+import { formatMonthLabelPadded, parseCycleYearMonth } from "@/lib/date";
+import { splitAmountEqually } from "@/lib/finance";
 import { formatDotNumber, formatVND, parseDigits } from "@/lib/format";
 import { triggerPushNotification } from "@/lib/push-client";
-import { splitAmountEqually } from "@/lib/settlement";
 import { createClient } from "@/lib/supabase/client";
 import { createExpenseWithSplits } from "@/lib/supabase/room-service";
-import {
-  formatMonthLabelPadded,
-  parseCycleYearMonth,
-} from "@/lib/vietnam-time";
 import type { ExpenseGroupId } from "@/types";
 import {
   Check,
@@ -111,8 +108,7 @@ function ExpenseSheetContent({ onClose }: { onClose: () => void }) {
   const activeFocusedId = items.some((i) => i.id === focusedItemId)
     ? focusedItemId
     : items[0].id;
-  const focusedItem =
-    items.find((i) => i.id === activeFocusedId) ?? items[0];
+  const focusedItem = items.find((i) => i.id === activeFocusedId) ?? items[0];
 
   const validItems = useMemo(
     () =>
@@ -766,82 +762,80 @@ function ExpenseSheetContent({ onClose }: { onClose: () => void }) {
               })}
             </div>
 
-            {!isMultiMode &&
-              selectedIds.length > 0 &&
-              singleItemAmount > 0 && (
-                <div className="mt-3 rounded-2xl border border-white/80 bg-white/75 p-3">
-                  {effectiveSplitMode === "equal" ? (
-                    <div className="space-y-1.5">
-                      {selectedIds.map((id) => {
-                        const member = activeMembers.find((m) => m.id === id);
-                        if (!member) return null;
-                        return (
-                          <div
-                            key={id}
-                            className="flex items-center justify-between text-xs"
-                          >
-                            <span className="text-slate-600">
-                              {member.display_name}
-                            </span>
-                            <span className="font-bold text-slate-900 tabular-nums">
-                              {formatVND(equalSplits[id] ?? 0)}
-                            </span>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  ) : (
-                    <div className="space-y-2">
-                      {selectedIds.map((id) => {
-                        const member = activeMembers.find((m) => m.id === id);
-                        if (!member) return null;
-                        return (
-                          <div
-                            key={id}
-                            className="flex items-center justify-between gap-3"
-                          >
-                            <span className="text-xs font-medium text-slate-700">
-                              {member.display_name}
-                            </span>
-                            <div className="relative w-32">
-                              <input
-                                type="text"
-                                inputMode="numeric"
-                                value={formatDotNumber(customAmounts[id] ?? 0)}
-                                onChange={(e) =>
-                                  setCustomAmounts((prev) => ({
-                                    ...prev,
-                                    [id]: parseDigits(e.target.value),
-                                  }))
-                                }
-                                placeholder="0"
-                                className="w-full rounded-lg border border-slate-200 bg-white py-1 pl-2.5 pr-6 text-right text-xs font-bold text-slate-900 tabular-nums focus:border-[#007AFF] focus:outline-none"
-                              />
-                              <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[11px] text-slate-400">
-                                đ
-                              </span>
-                            </div>
-                          </div>
-                        );
-                      })}
-                      <div className="flex items-center justify-between border-t border-slate-200/70 pt-2 text-xs font-semibold">
-                        <span className="text-slate-500">Chênh lệch</span>
-                        <span
-                          className={`tabular-nums ${
-                            customDiff === 0
-                              ? "text-emerald-600"
-                              : "text-orange-500"
-                          }`}
+            {!isMultiMode && selectedIds.length > 0 && singleItemAmount > 0 && (
+              <div className="mt-3 rounded-2xl border border-white/80 bg-white/75 p-3">
+                {effectiveSplitMode === "equal" ? (
+                  <div className="space-y-1.5">
+                    {selectedIds.map((id) => {
+                      const member = activeMembers.find((m) => m.id === id);
+                      if (!member) return null;
+                      return (
+                        <div
+                          key={id}
+                          className="flex items-center justify-between text-xs"
                         >
-                          {customDiff === 0
-                            ? "Khớp 0đ"
-                            : `Còn lệch ${formatVND(customDiff)}`}
-                        </span>
-                      </div>
+                          <span className="text-slate-600">
+                            {member.display_name}
+                          </span>
+                          <span className="font-bold text-slate-900 tabular-nums">
+                            {formatVND(equalSplits[id] ?? 0)}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {selectedIds.map((id) => {
+                      const member = activeMembers.find((m) => m.id === id);
+                      if (!member) return null;
+                      return (
+                        <div
+                          key={id}
+                          className="flex items-center justify-between gap-3"
+                        >
+                          <span className="text-xs font-medium text-slate-700">
+                            {member.display_name}
+                          </span>
+                          <div className="relative w-32">
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              value={formatDotNumber(customAmounts[id] ?? 0)}
+                              onChange={(e) =>
+                                setCustomAmounts((prev) => ({
+                                  ...prev,
+                                  [id]: parseDigits(e.target.value),
+                                }))
+                              }
+                              placeholder="0"
+                              className="w-full rounded-lg border border-slate-200 bg-white py-1 pl-2.5 pr-6 text-right text-xs font-bold text-slate-900 tabular-nums focus:border-[#007AFF] focus:outline-none"
+                            />
+                            <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[11px] text-slate-400">
+                              đ
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                    <div className="flex items-center justify-between border-t border-slate-200/70 pt-2 text-xs font-semibold">
+                      <span className="text-slate-500">Chênh lệch</span>
+                      <span
+                        className={`tabular-nums ${
+                          customDiff === 0
+                            ? "text-emerald-600"
+                            : "text-orange-500"
+                        }`}
+                      >
+                        {customDiff === 0
+                          ? "Khớp 0đ"
+                          : `Còn lệch ${formatVND(customDiff)}`}
+                      </span>
                     </div>
-                  )}
-                </div>
-              )}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           <button

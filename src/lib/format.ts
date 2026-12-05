@@ -1,3 +1,10 @@
+export const PAYMENT_METHOD_LABELS: Record<string, string> = {
+  bank: "Ngân hàng",
+  momo: "MoMo",
+  zalopay: "ZaloPay",
+  cash: "Tiền mặt",
+};
+
 export function formatVND(amount: number): string {
   const rounded = Math.round(amount);
   const abs = Math.abs(rounded);
@@ -14,32 +21,6 @@ export function parseDigits(raw: string): number {
   const digits = raw.replace(/\D/g, "");
   if (!digits) return 0;
   return Number.parseInt(digits, 10) || 0;
-}
-
-export function formatShortDateTime(isoString: string): string {
-  const date = new Date(isoString);
-  if (Number.isNaN(date.getTime())) return "";
-
-  const now = new Date();
-  const isToday =
-    date.getDate() === now.getDate() &&
-    date.getMonth() === now.getMonth() &&
-    date.getFullYear() === now.getFullYear();
-
-  const time = date.toLocaleTimeString("vi-VN", {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-
-  if (isToday) {
-    return `Hôm nay, ${time}`;
-  }
-
-  const dayMonth = date.toLocaleDateString("vi-VN", {
-    day: "2-digit",
-    month: "2-digit",
-  });
-  return `${dayMonth}, ${time}`;
 }
 
 export function formatCompactVND(amount: number): string {
@@ -67,8 +48,29 @@ export function normalizeVietnameseText(input: string): string {
 }
 
 export function formatPaymentMethod(method: string | null | undefined): string {
-  if (method === "bank") return "Ngân hàng";
-  if (method === "momo") return "MoMo";
-  if (method === "cash") return "Tiền mặt";
-  return "Chuyển khoản";
+  if (!method) return "Chuyển khoản";
+  return PAYMENT_METHOD_LABELS[method] ?? "Chuyển khoản";
+}
+
+export function formatMemberName(
+  member:
+    | {
+        id?: string;
+        display_name?: string | null;
+        left_at?: string | null;
+      }
+    | null
+    | undefined,
+  currentMemberId?: string,
+  options?: {
+    fallback?: string;
+    includeLeftBadge?: boolean;
+  },
+): string {
+  const baseName =
+    member?.display_name?.trim() || options?.fallback || "Thành viên";
+  const isMe = Boolean(currentMemberId && member?.id === currentMemberId);
+  const leftBadge =
+    options?.includeLeftBadge !== false && member?.left_at ? " (Đã rời)" : "";
+  return `${baseName}${isMe ? " (Bạn)" : ""}${leftBadge}`;
 }

@@ -1,4 +1,4 @@
-import { SettleView } from "@/components/room/settle-view";
+import { SettleView } from "./_components/settle-view";
 
 export default function RoomSettlePage() {
   return <SettleView />;

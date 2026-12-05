@@ -2,6 +2,7 @@ import { EXPENSE_GROUPS, classifyExpenseGroup } from "@/lib/categories";
 import type {
   ExpenseGroupId,
   ExpenseItem,
+  ExpenseSplit,
   PaySplitItem,
   ReceivableGroupByDebtor,
   RoomMember,
@@ -9,20 +10,36 @@ import type {
   YearMonth,
 } from "@/types";
 
-export type SplitItemView = PaySplitItem;
-
-export interface RoomBalanceResult {
+interface RoomBalanceResult {
   totalRoomSpend: number;
   balancesByMember: Map<string, number>;
   unsettledExpenses: ExpenseItem[];
 }
 
-export interface SettleOverviewResult {
-  toPayItems: SplitItemView[];
-  toCollectItems: SplitItemView[];
-  doneItems: SplitItemView[];
+interface SettleOverviewResult {
+  toPayItems: PaySplitItem[];
+  toCollectItems: PaySplitItem[];
+  doneItems: PaySplitItem[];
   totalToPay: number;
   totalToCollect: number;
+}
+
+export interface ExpensePersonalImpact {
+  isPayer: boolean;
+  mySplit: ExpenseSplit | undefined;
+  totalSplitsCount: number;
+  paidCount: number;
+  isAllSettled: boolean;
+  remainingToCollect: number;
+  claimedCount: number;
+  isMyUnpaid: boolean;
+  isMyClaimed: boolean;
+}
+
+export interface ExpenseActionSummary {
+  myTotalUnpaid: number;
+  myUnpaidCount: number;
+  myPendingApproveCount: number;
 }
 
 /**
@@ -100,6 +117,84 @@ export function computeRoomBalances(
 }
 
 /**
+ * Summarizes personal action counts and unpaid debt across a cycle's active expenses.
+ */
+export function getExpenseActionSummary(
+  expenses: ExpenseItem[],
+  currentMemberId: string,
+): ExpenseActionSummary {
+  let myTotalUnpaid = 0;
+  let myUnpaidCount = 0;
+  let myPendingApproveCount = 0;
+
+  for (const exp of expenses) {
+    if (exp.deleted_at) continue;
+    for (const s of exp.splits) {
+      if (s.member_id === exp.paid_by) continue;
+      if (
+        exp.paid_by !== currentMemberId &&
+        s.member_id === currentMemberId &&
+        s.status === "unpaid"
+      ) {
+        myTotalUnpaid += s.amount;
+        myUnpaidCount += 1;
+      } else if (exp.paid_by === currentMemberId && s.status === "claimed") {
+        myPendingApproveCount += 1;
+      }
+    }
+  }
+
+  return { myTotalUnpaid, myUnpaidCount, myPendingApproveCount };
+}
+
+/**
+ * Computes the personal-first settlement status of one expense for `currentMemberId`.
+ */
+export function getExpensePersonalImpact(
+  expense: ExpenseItem,
+  currentMemberId: string,
+): ExpensePersonalImpact {
+  const isPayer = expense.paid_by === currentMemberId;
+  const totalSplitsCount = expense.splits.length;
+  const paidCount = expense.splits.filter(
+    (s) => s.status === "confirmed",
+  ).length;
+  const isAllSettled = totalSplitsCount > 0 && paidCount === totalSplitsCount;
+  const mySplit = expense.splits.find((s) => s.member_id === currentMemberId);
+
+  const remainingToCollect = isPayer
+    ? expense.splits.reduce(
+        (sum, s) =>
+          s.member_id !== currentMemberId && s.status !== "confirmed"
+            ? sum + s.amount
+            : sum,
+        0,
+      )
+    : 0;
+
+  const claimedCount = isPayer
+    ? expense.splits.filter(
+        (s) => s.member_id !== currentMemberId && s.status === "claimed",
+      ).length
+    : 0;
+
+  const isMyUnpaid = !isPayer && mySplit?.status === "unpaid";
+  const isMyClaimed = !isPayer && mySplit?.status === "claimed";
+
+  return {
+    isPayer,
+    mySplit,
+    totalSplitsCount,
+    paidCount,
+    isAllSettled,
+    remainingToCollect,
+    claimedCount,
+    isMyUnpaid,
+    isMyClaimed,
+  };
+}
+
+/**
  * Groups room expense splits into "to pay", "to collect", and "done" buckets
  * relative to the current member.
  */
@@ -107,9 +202,9 @@ export function computeSettleOverview(
   expenses: ExpenseItem[],
   currentMemberId: string,
 ): SettleOverviewResult {
-  const toPay: SplitItemView[] = [];
-  const toCollect: SplitItemView[] = [];
-  const done: SplitItemView[] = [];
+  const toPay: PaySplitItem[] = [];
+  const toCollect: PaySplitItem[] = [];
+  const done: PaySplitItem[] = [];
   let sumPay = 0;
   let sumCollect = 0;
 
@@ -256,28 +351,6 @@ export function shiftMonth(ym: YearMonth, delta: number): YearMonth {
 
 export function getMonthKey(ym: YearMonth): string {
   return `${ym.year}-${String(ym.month).padStart(2, "0")}`;
-}
-
-export function getExpenseYearMonth(exp: ExpenseItem): YearMonth | null {
-  const d = new Date(exp.spent_at || exp.created_at);
-  if (Number.isNaN(d.getTime())) return null;
-  return { year: d.getFullYear(), month: d.getMonth() + 1 };
-}
-
-export function groupExpensesByMonth(
-  expenses: ExpenseItem[],
-): Map<string, ExpenseItem[]> {
-  const map = new Map<string, ExpenseItem[]>();
-  for (const exp of expenses) {
-    if (exp.deleted_at) continue;
-    const ym = getExpenseYearMonth(exp);
-    if (!ym) continue;
-    const key = getMonthKey(ym);
-    const list = map.get(key) ?? [];
-    list.push(exp);
-    map.set(key, list);
-  }
-  return map;
 }
 
 export function computeMonthlyStats(params: {

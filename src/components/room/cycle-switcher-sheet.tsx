@@ -1,10 +1,7 @@
 "use client";
 
 import { useRoomData } from "@/components/room-data-provider";
-import {
-  formatMonthLabelPadded,
-  parseCycleYearMonth,
-} from "@/lib/vietnam-time";
+import { formatMonthLabelPadded, parseCycleYearMonth } from "@/lib/date";
 import { Calendar, Check, Loader2, X } from "lucide-react";
 
 interface CycleSwitcherSheetProps {

@@ -1,10 +1,10 @@
 import { clearLastRoomCookie } from "@/lib/cookies";
-import { createClient as createBrowserClient } from "@/lib/supabase/client";
 import {
   compareYearMonth,
   formatYearMonthKey,
   parseCycleYearMonth,
-} from "@/lib/vietnam-time";
+} from "@/lib/date";
+import { createClient as createBrowserClient } from "@/lib/supabase/client";
 import type {
   CyclePendingSummary,
   ExpenseAuditLog,
@@ -46,7 +46,7 @@ interface RawSummaryExpenseRow {
   }>;
 }
 
-export interface RoomSnapshotResult {
+interface RoomSnapshotResult {
   room: RoomInfo | null;
   members: RoomMember[] | null;
   cycles: SettlementCycle[];
@@ -75,9 +75,7 @@ function mapExpenseRows(rows: RawExpenseRow[]): ExpenseItem[] {
   }));
 }
 
-export function sortCyclesNewestFirst(
-  cycles: SettlementCycle[],
-): SettlementCycle[] {
+function sortCyclesNewestFirst(cycles: SettlementCycle[]): SettlementCycle[] {
   return [...cycles].sort((a, b) => {
     const ymDiff = compareYearMonth(
       parseCycleYearMonth(b.name, b.created_at),
@@ -86,9 +84,7 @@ export function sortCyclesNewestFirst(
     if (ymDiff !== 0) return ymDiff;
     if (a.status === "open" && b.status !== "open") return -1;
     if (b.status === "open" && a.status !== "open") return 1;
-    return (
-      new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
-    );
+    return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
   });
 }
 
@@ -147,7 +143,7 @@ function buildCycleSummaries(
   return { cyclePendingSummaries, monthlyTotalsByKey };
 }
 
-export async function ensureCurrentMonthCycle(
+async function ensureCurrentMonthCycle(
   supabase: SupabaseClient,
   roomId: string,
 ): Promise<{ cycleId: string | null; rolledOver: boolean }> {

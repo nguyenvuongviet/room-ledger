@@ -1,10 +1,7 @@
 "use client";
 
-import {
-  formatPaymentMethod,
-  formatShortDateTime,
-  formatVND,
-} from "@/lib/format";
+import { formatVNShortDateTime } from "@/lib/date";
+import { formatMemberName, formatPaymentMethod, formatVND } from "@/lib/format";
 import type {
   ExpenseAuditLog,
   ExpenseItem,
@@ -93,8 +90,10 @@ function formatAuditEntry(
         "";
       const targetName =
         (typeof data.target_name === "string" && data.target_name.trim()) ||
-        memberMap.get(targetId)?.display_name ||
-        "thành viên";
+        formatMemberName(memberMap.get(targetId), undefined, {
+          fallback: "thành viên",
+          includeLeftBadge: false,
+        });
       const rawAmount = data.amount ?? oldData?.amount;
       const amount =
         typeof rawAmount === "number" ? rawAmount : Number(rawAmount);
@@ -206,7 +205,7 @@ export function ExpenseDetailModal({
             <p className="mt-0.5 text-xs text-slate-500">
               {memberMap.get(expense.paid_by)?.display_name ?? "Thành viên"} đã
               ứng •{" "}
-              {formatShortDateTime(expense.spent_at || expense.created_at)}
+              {formatVNShortDateTime(expense.spent_at || expense.created_at)}
             </p>
           </div>
           <button
@@ -477,7 +476,7 @@ export function ExpenseDetailModal({
                       </span>
                     </span>
                     <span className="shrink-0 pt-0.5 text-slate-400 tabular-nums">
-                      {formatShortDateTime(log.created_at)}
+                      {formatVNShortDateTime(log.created_at)}
                     </span>
                   </div>
                 );

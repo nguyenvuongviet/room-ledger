@@ -6,8 +6,30 @@ export interface VietnamDateParts extends YearMonth {
   day: number;
 }
 
+export interface DailyGroup<T> {
+  dayKey: string;
+  dayLabel: string;
+  items: T[];
+}
+
+const VN_WEEKDAYS = [
+  "Chủ nhật",
+  "Thứ 2",
+  "Thứ 3",
+  "Thứ 4",
+  "Thứ 5",
+  "Thứ 6",
+  "Thứ 7",
+] as const;
+
+function getShiftedVietnamDate(isoString: string): Date | null {
+  const d = new Date(isoString);
+  if (Number.isNaN(d.getTime())) return null;
+  return new Date(d.getTime() + VN_OFFSET_MS);
+}
+
 /**
- * Returns current calendar year, month (1..12), and day in Vietnam timezone (Asia/Ho_Chi_Minh, UTC+7).
+ * Returns calendar year, month (1..12), and day in Vietnam timezone (Asia/Ho_Chi_Minh, UTC+7).
  * Uses UTC+7 fixed offset arithmetic so SSR and client hydration never disagree due to host locale/TZ.
  */
 export function getVietnamDateParts(date: Date = new Date()): VietnamDateParts {
@@ -22,6 +44,15 @@ export function getVietnamDateParts(date: Date = new Date()): VietnamDateParts {
 export function getVietnamYearMonth(date: Date = new Date()): YearMonth {
   const { year, month } = getVietnamDateParts(date);
   return { year, month };
+}
+
+export function getCurrentVNMonthYear(date: Date = new Date()): {
+  month: number;
+  year: number;
+  label: string;
+} {
+  const { year, month } = getVietnamDateParts(date);
+  return { month, year, label: `Tháng ${month}/${year}` };
 }
 
 export function compareYearMonth(a: YearMonth, b: YearMonth): number {
@@ -97,49 +128,57 @@ export function parseCycleYearMonth(
   return getVietnamYearMonth();
 }
 
-const VN_WEEKDAYS = [
-  "Chủ nhật",
-  "Thứ 2",
-  "Thứ 3",
-  "Thứ 4",
-  "Thứ 5",
-  "Thứ 6",
-  "Thứ 7",
-] as const;
-
 /**
  * Returns `YYYY-MM-DD` date key in Vietnam timezone (Asia/Ho_Chi_Minh, UTC+7).
  */
 export function getVietnamDateKey(isoString: string): string {
-  const d = new Date(isoString);
-  const { year, month, day } = Number.isNaN(d.getTime())
-    ? getVietnamDateParts()
-    : getVietnamDateParts(d);
-  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  const shifted = getShiftedVietnamDate(isoString);
+  const parts = shifted
+    ? {
+        year: shifted.getUTCFullYear(),
+        month: shifted.getUTCMonth() + 1,
+        day: shifted.getUTCDate(),
+      }
+    : getVietnamDateParts();
+  return `${parts.year}-${String(parts.month).padStart(2, "0")}-${String(parts.day).padStart(2, "0")}`;
 }
 
 /**
  * Returns `HH:mm` in Vietnam timezone (UTC+7).
  */
-export function formatVietnamTimeHHmm(isoString: string): string {
-  const d = new Date(isoString);
-  if (Number.isNaN(d.getTime())) return "";
-  const shifted = new Date(d.getTime() + VN_OFFSET_MS);
+export function formatVNTime(isoString: string): string {
+  const shifted = getShiftedVietnamDate(isoString);
+  if (!shifted) return "";
   const hh = String(shifted.getUTCHours()).padStart(2, "0");
   const mm = String(shifted.getUTCMinutes()).padStart(2, "0");
   return `${hh}:${mm}`;
 }
 
 /**
- * Formats natural Vietnamese day group label relative to `todayParts` (UTC+7):
- * `Hôm nay • DD/MM`, `Hôm qua • DD/MM`, or `Thứ X, DD/MM`.
+ * Returns `DD-MM, HH:mm` in Vietnam timezone (UTC+7), SSR-safe with zero local timezone drift.
  */
-export function formatVietnamDayHeader(
-  dateKey: string,
-  todayParts: VietnamDateParts | null,
-): string {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateKey);
-  if (!match) return dateKey;
+export function formatVNShortDateTime(isoString: string): string {
+  const shifted = getShiftedVietnamDate(isoString);
+  if (!shifted) return "";
+  const dd = String(shifted.getUTCDate()).padStart(2, "0");
+  const mm = String(shifted.getUTCMonth() + 1).padStart(2, "0");
+  const hh = String(shifted.getUTCHours()).padStart(2, "0");
+  const min = String(shifted.getUTCMinutes()).padStart(2, "0");
+  return `${dd}-${mm}, ${hh}:${min}`;
+}
+
+/**
+ * Formats natural Vietnamese day group key + label relative to `todayParts` (UTC+7):
+ * `{ dayKey: 'YYYY-MM-DD', label: 'Hôm nay • DD/MM' | 'Hôm qua • DD/MM' | 'Thứ X, DD/MM' }`.
+ */
+export function formatVNDayHeader(
+  isoOrDateKey: string,
+  todayParts: VietnamDateParts | null = null,
+): { dayKey: string; label: string } {
+  const isDateKey = /^\d{4}-\d{2}-\d{2}$/.test(isoOrDateKey);
+  const dayKey = isDateKey ? isoOrDateKey : getVietnamDateKey(isoOrDateKey);
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dayKey);
+  if (!match) return { dayKey, label: dayKey };
 
   const year = Number.parseInt(match[1], 10);
   const month = Number.parseInt(match[2], 10);
@@ -148,20 +187,45 @@ export function formatVietnamDayHeader(
 
   if (todayParts) {
     const todayKey = `${todayParts.year}-${String(todayParts.month).padStart(2, "0")}-${String(todayParts.day).padStart(2, "0")}`;
-    if (dateKey === todayKey) {
-      return `Hôm nay • ${ddmm}`;
+    if (dayKey === todayKey) {
+      return { dayKey, label: `Hôm nay • ${ddmm}` };
     }
 
     const yestDate = new Date(
       Date.UTC(todayParts.year, todayParts.month - 1, todayParts.day - 1),
     );
     const yestKey = `${yestDate.getUTCFullYear()}-${String(yestDate.getUTCMonth() + 1).padStart(2, "0")}-${String(yestDate.getUTCDate()).padStart(2, "0")}`;
-    if (dateKey === yestKey) {
-      return `Hôm qua • ${ddmm}`;
+    if (dayKey === yestKey) {
+      return { dayKey, label: `Hôm qua • ${ddmm}` };
     }
   }
 
   const weekdayIdx = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
   const weekdayLabel = VN_WEEKDAYS[weekdayIdx] ?? "Ngày";
-  return `${weekdayLabel}, ${ddmm}`;
+  return { dayKey, label: `${weekdayLabel}, ${ddmm}` };
+}
+
+/**
+ * Groups an already-sorted item list by Vietnam calendar day (UTC+7) preserving input order.
+ */
+export function groupItemsByVNDay<T>(
+  items: T[],
+  getDate: (item: T) => string,
+  todayParts: VietnamDateParts | null = null,
+): DailyGroup<T>[] {
+  const groups: DailyGroup<T>[] = [];
+  const groupMap = new Map<string, DailyGroup<T>>();
+
+  for (const item of items) {
+    const { dayKey, label } = formatVNDayHeader(getDate(item), todayParts);
+    let group = groupMap.get(dayKey);
+    if (!group) {
+      group = { dayKey, dayLabel: label, items: [] };
+      groupMap.set(dayKey, group);
+      groups.push(group);
+    }
+    group.items.push(item);
+  }
+
+  return groups;
 }

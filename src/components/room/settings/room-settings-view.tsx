@@ -6,7 +6,7 @@ import { ProfileSettingsForm } from "@/components/room/settings/profile-settings
 import { PushSettingsCard } from "@/components/room/settings/push-settings-card";
 import { RoomInviteCard } from "@/components/room/settings/room-invite-card";
 import { RoomMembersCard } from "@/components/room/settings/room-members-card";
-import { computeSettleOverview } from "@/lib/settlement";
+import { computeSettleOverview } from "@/lib/finance";
 import { signOutAndRedirect } from "@/lib/supabase/room-service";
 import { DoorOpen, LogOut } from "lucide-react";
 import { useMemo, useState } from "react";

@@ -1,13 +1,13 @@
 import { resolveVietQrBin } from "@/lib/banks";
 
-export interface VietQRParams {
+interface VietQRParams {
   bankBin: string;
   accountNo: string;
   amount?: number;
   description?: string;
 }
 
-export interface BankDeepLinkParams {
+interface BankDeepLinkParams {
   senderAppCode: string;
   receiverBankBin: string | null | undefined;
   receiverAccountNo: string | null | undefined;
@@ -17,7 +17,7 @@ export interface BankDeepLinkParams {
   callbackUrl?: string;
 }
 
-export interface WalletLinkParams {
+interface WalletLinkParams {
   receiverBankBin: string | null | undefined;
   receiverAccountNo: string | null | undefined;
   receiverAccountName?: string | null;
@@ -25,10 +25,7 @@ export interface WalletLinkParams {
   description: string;
 }
 
-export type MomoLinkParams = WalletLinkParams;
-export type ZaloPayLinkParams = WalletLinkParams;
-
-export interface VietQrImageParams {
+interface VietQrImageParams {
   bankBin: string | null | undefined;
   accountNo: string | null | undefined;
   accountName?: string | null;
@@ -61,7 +58,7 @@ export function sanitizeTransferText(text: string, maxLength = 25): string {
 /**
  * CRC-16/CCITT-FALSE (polynomial 0x1021, initial value 0xFFFF).
  */
-export function computeCRC16CCITT(payload: string): string {
+function computeCRC16CCITT(payload: string): string {
   let crc = 0xffff;
 
   for (let i = 0; i < payload.length; i++) {
@@ -267,7 +264,7 @@ export function buildBankDeepLink({
  */
 export function buildMomoLink({
   receiverAccountNo,
-}: MomoLinkParams): string | null {
+}: WalletLinkParams): string | null {
   if (!receiverAccountNo) return null;
   const cleanAccountNo = receiverAccountNo.replace(/\s+/g, "");
   if (!cleanAccountNo) return null;
@@ -282,7 +279,7 @@ export function buildMomoLink({
  */
 export function buildZaloPayLink({
   receiverAccountNo,
-}: ZaloPayLinkParams): string | null {
+}: WalletLinkParams): string | null {
   if (!receiverAccountNo) return null;
   const cleanAccountNo = receiverAccountNo.replace(/\s+/g, "");
   if (!cleanAccountNo) return null;
@@ -290,7 +287,7 @@ export function buildZaloPayLink({
   return "zalopay://";
 }
 
-export type SaveQrResult = "shared" | "downloaded" | "cancelled";
+type SaveQrResult = "shared" | "downloaded" | "cancelled";
 
 function triggerDirectAnchorDownload(href: string, filename: string): void {
   const a = document.createElement("a");
@@ -396,11 +393,15 @@ function canvasToPngFile(
 /**
  * Exports a high-res white-padded PNG from QRCodeCanvas and saves/downloads directly.
  */
-export async function saveQRCanvasAsPng(
+async function saveQRCanvasAsPng(
   sourceCanvas: HTMLCanvasElement,
   filename: string,
 ): Promise<SaveQrResult> {
-  if (isIosDevice() && typeof navigator !== "undefined" && typeof File !== "undefined") {
+  if (
+    isIosDevice() &&
+    typeof navigator !== "undefined" &&
+    typeof File !== "undefined"
+  ) {
     const file = canvasToPngFile(sourceCanvas, filename);
     if (
       typeof navigator.canShare === "function" &&

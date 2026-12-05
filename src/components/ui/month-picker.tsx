@@ -6,14 +6,9 @@ import {
   formatYearMonthKey,
   getVietnamYearMonth,
   parseYearMonthKey,
-} from "@/lib/vietnam-time";
+} from "@/lib/date";
 import type { YearMonth } from "@/types";
-import {
-  Calendar,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-} from "lucide-react";
+import { Calendar, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 const MONTHS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
@@ -42,8 +37,8 @@ export function MonthPicker({
   const triggerRef = useRef<HTMLButtonElement | null>(null);
 
   const currentVnYM: YearMonth | null = isClient ? getVietnamYearMonth() : null;
-  const parsedValue =
-    parseYearMonthKey(value) ?? currentVnYM ?? { year: 2026, month: 12 };
+  const parsedValue = parseYearMonthKey(value) ??
+    currentVnYM ?? { year: 2026, month: 12 };
 
   const [open, setOpen] = useState(false);
   const [openUpward, setOpenUpward] = useState(false);

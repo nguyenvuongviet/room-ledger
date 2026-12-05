@@ -3,41 +3,33 @@
 import { ExpenseDetailModal } from "@/components/expense/expense-detail-modal";
 import { PaymentSheet } from "@/components/payment/payment-sheet";
 import { useRoomData } from "@/components/room-data-provider";
-import {
-  CategoryDetailSheet,
-  ExpenseGroupIcon,
-} from "@/components/room/category-detail-sheet";
+import { CategoryDetailSheet } from "@/components/room/category-detail-sheet";
 import { useExpenseDetail, useIsClient } from "@/hooks";
 import { classifyExpenseGroup } from "@/lib/categories";
-import { formatCompactVND, formatVND } from "@/lib/format";
-import {
-  computeMonthlyStats,
-  getMonthKey,
-  shiftMonth,
-} from "@/lib/settlement";
 import {
   formatMonthLabelPadded,
   getVietnamDateParts,
   isSameYearMonth,
   parseCycleYearMonth,
-} from "@/lib/vietnam-time";
+} from "@/lib/date";
+import { computeMonthlyStats, getMonthKey, shiftMonth } from "@/lib/finance";
+import { formatVND } from "@/lib/format";
 import type {
   ExpenseGroupId,
   PaySplitItem,
   RoomMember,
   YearMonth,
 } from "@/types";
-import {
-  Calendar,
-  ChevronRight,
-  Plus,
-  TrendingDown,
-  TrendingUp,
-  Users,
-} from "lucide-react";
+import { Calendar, Plus, TrendingDown, TrendingUp } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
+import { CategoryBreakdownCard } from "./category-breakdown-card";
+import { MemberStatsCard } from "./member-stats-card";
+import { TrendChartCard, type TrendBarItem } from "./trend-chart-card";
 
+/**
+ * Thống kê (StatsView) — Monthly spending analytics synced to selected cycle.
+ */
 export function StatsView() {
   const isClient = useIsClient();
   const {
@@ -60,20 +52,18 @@ export function StatsView() {
     cycleId: string;
     ym: YearMonth;
   } | null>(null);
-  const [selectedGroupId, setSelectedGroupId] =
-    useState<ExpenseGroupId | null>(null);
+  const [selectedGroupId, setSelectedGroupId] = useState<ExpenseGroupId | null>(
+    null,
+  );
   const [payContext, setPayContext] = useState<{
     splits: PaySplitItem[];
     toMember: RoomMember | undefined;
   } | null>(null);
 
-  const memberMap = useMemo(() => {
-    const map = new Map<string, RoomMember>();
-    for (const m of members) {
-      map.set(m.id, m);
-    }
-    return map;
-  }, [members]);
+  const memberMap = useMemo(
+    () => new Map(members.map((m) => [m.id, m])),
+    [members],
+  );
 
   const vnNow = useMemo(
     () =>
@@ -170,7 +160,7 @@ export function StatsView() {
     : currentYM;
 
   const sixMonthsTrend = useMemo(() => {
-    const bars: Array<{ ym: YearMonth; key: string; total: number }> = [];
+    const bars: TrendBarItem[] = [];
     for (let offset = -5; offset <= 0; offset++) {
       const ym = shiftMonth(anchorYM, offset);
       const key = getMonthKey(ym);
@@ -237,63 +227,12 @@ export function StatsView() {
         </div>
       )}
 
-      {/* 6-Month Interactive Trend Bar Chart */}
-      <section className="glass-card p-4">
-        <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-            Xu hướng 6 tháng gần nhất
-          </h2>
-          <span className="text-[11px] text-slate-400">Chạm cột để xem</span>
-        </div>
-
-        <div className="grid grid-cols-6 items-end gap-2 pt-2">
-          {sixMonthsTrend.bars.map((bar) => {
-            const isSelectedBar =
-              bar.ym.year === activeYM.year && bar.ym.month === activeYM.month;
-            const heightPct =
-              bar.total > 0
-                ? Math.max(
-                    Math.round((bar.total / sixMonthsTrend.maxVal) * 100),
-                    12,
-                  )
-                : 6;
-
-            return (
-              <button
-                key={bar.key}
-                type="button"
-                onClick={() => void handleSelectMonthBar(bar.ym)}
-                className="group flex flex-col items-center gap-1.5 transition-all active:scale-[0.96]"
-              >
-                <span
-                  className={`text-[10px] font-bold tabular-nums ${
-                    isSelectedBar ? "text-[#007AFF]" : "text-slate-500"
-                  }`}
-                >
-                  {formatCompactVND(bar.total)}
-                </span>
-                <div className="flex h-24 w-full items-end justify-center">
-                  <div
-                    style={{ height: `${heightPct}%` }}
-                    className={`w-full max-w-7.5 rounded-t-xl transition-all duration-300 ${
-                      isSelectedBar
-                        ? "bg-[#007AFF] shadow-md shadow-blue-500/30"
-                        : "bg-slate-200/80 group-hover:bg-slate-300/80"
-                    }`}
-                  />
-                </div>
-                <span
-                  className={`text-[11px] font-semibold ${
-                    isSelectedBar ? "text-[#007AFF]" : "text-slate-500"
-                  }`}
-                >
-                  T{bar.ym.month}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </section>
+      <TrendChartCard
+        bars={sixMonthsTrend.bars}
+        maxVal={sixMonthsTrend.maxVal}
+        activeYM={activeYM}
+        onSelectBar={(ym) => void handleSelectMonthBar(ym)}
+      />
 
       {activeExpenses.length === 0 ? (
         <section className="glass-card flex flex-col items-center px-5 py-10 text-center">
@@ -398,111 +337,21 @@ export function StatsView() {
             </div>
           </section>
 
-          {/* Interactive Category Breakdown */}
-          <section className="glass-card p-5">
-            <div className="mb-3 flex items-center justify-between gap-2">
-              <h2 className="text-sm font-bold text-slate-900">
-                Phân bổ theo nhóm chi tiêu
-              </h2>
-              <span className="text-[11px] text-slate-400">
-                Chạm nhóm để xem
-              </span>
-            </div>
+          <CategoryBreakdownCard
+            categories={categoryStats}
+            onSelectGroup={setSelectedGroupId}
+          />
 
-            <div className="space-y-2">
-              {categoryStats.map((cat) => (
-                <button
-                  key={cat.id}
-                  type="button"
-                  onClick={() => setSelectedGroupId(cat.id)}
-                  className="-mx-2 flex w-[calc(100%+16px)] flex-col rounded-2xl p-2 text-left transition-all duration-150 hover:bg-white/60 active:scale-[0.98]"
-                >
-                  <div className="mb-1.5 flex w-full items-center justify-between gap-2 text-xs">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <span
-                        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-xl ${cat.bgClass} ${cat.colorClass}`}
-                      >
-                        <ExpenseGroupIcon groupId={cat.id} />
-                      </span>
-                      <div className="min-w-0">
-                        <span className="font-semibold text-slate-800">
-                          {cat.label}
-                        </span>
-                        <span className="ml-1 text-[11px] font-medium text-slate-400 tabular-nums">
-                          · {cat.count} khoản
-                        </span>
-                      </div>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1 text-right tabular-nums">
-                      <span className="font-bold text-slate-900">
-                        {formatVND(cat.amount)}
-                      </span>
-                      <span className="text-[11px] font-medium text-slate-400">
-                        ({cat.pct}%)
-                      </span>
-                      <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
-                    </div>
-                  </div>
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200/70">
-                    <div
-                      className={`h-full rounded-full transition-all duration-300 ${cat.barClass}`}
-                      style={{ width: `${cat.pct}%` }}
-                    />
-                  </div>
-                </button>
-              ))}
-            </div>
-          </section>
-
-          {/* Member Contribution & Consumption */}
-          <section className="glass-card p-5">
-            <h2 className="mb-3.5 flex items-center gap-1.5 text-sm font-bold text-slate-900">
-              <Users className="h-4 w-4 text-[#007AFF]" />
-              Đóng góp & Tiêu dùng thành viên
-            </h2>
-
-            <div className="space-y-3.5">
-              {memberStats.rows.map(({ member, paid, used }) => {
-                const barPct = Math.round((paid / memberStats.maxPaid) * 100);
-                return (
-                  <div
-                    key={member.id}
-                    className="rounded-2xl border border-white/80 bg-white/60 p-3"
-                  >
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-bold text-slate-900">
-                        {member.display_name}
-                        {member.id === currentMember.id ? " (Bạn)" : ""}
-                        {member.left_at ? " (Đã rời)" : ""}
-                      </span>
-                      <span className="font-semibold text-emerald-600 tabular-nums">
-                        Ứng {formatVND(paid)}
-                      </span>
-                    </div>
-                    <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-200/80">
-                      <div
-                        className="h-full rounded-full bg-linear-to-r from-[#0A84FF] to-emerald-500 transition-all duration-300"
-                        style={{ width: `${barPct}%` }}
-                      />
-                    </div>
-                    <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-500">
-                      <span>Thực tế tiêu dùng:</span>
-                      <span className="font-semibold text-slate-700 tabular-nums">
-                        {formatVND(used)}
-                      </span>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
+          <MemberStatsCard
+            rows={memberStats.rows}
+            maxPaid={memberStats.maxPaid}
+            currentMemberId={currentMember.id}
+          />
         </>
       )}
 
       <CategoryDetailSheet
-        group={
-          activeSelectedExpense || payContext ? null : selectedGroupStat
-        }
+        group={activeSelectedExpense || payContext ? null : selectedGroupStat}
         expenses={selectedGroupExpenses}
         members={members}
         currentMemberId={currentMember.id}

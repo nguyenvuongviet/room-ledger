@@ -1,4 +1,4 @@
-import { StatsView } from "@/components/room/stats-view";
+import { StatsView } from "./_components/stats-view";
 
 export default function RoomStatsPage() {
   return <StatsView />;

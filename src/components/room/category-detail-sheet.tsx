@@ -1,7 +1,10 @@
 "use client";
 
+import { LoadMoreButton } from "@/components/ui/load-more-button";
+import { usePagination } from "@/hooks";
 import type { ExpenseGroupDef } from "@/lib/categories";
-import { formatShortDateTime, formatVND } from "@/lib/format";
+import { formatVNShortDateTime } from "@/lib/date";
+import { formatMemberName, formatVND } from "@/lib/format";
 import type { ExpenseGroupId, ExpenseItem, RoomMember } from "@/types";
 import {
   CheckCircle2,
@@ -13,7 +16,6 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { useState } from "react";
 
 const CATEGORY_PAGE_SIZE = 15;
 
@@ -31,7 +33,9 @@ export function ExpenseGroupIcon({
 }
 
 interface CategoryDetailSheetProps {
-  group: (ExpenseGroupDef & { amount: number; count: number; pct: number }) | null;
+  group:
+    | (ExpenseGroupDef & { amount: number; count: number; pct: number })
+    | null;
   expenses: ExpenseItem[];
   members: RoomMember[];
   currentMemberId: string;
@@ -49,21 +53,16 @@ export function CategoryDetailSheet({
   onClose,
   onSelectExpense,
 }: CategoryDetailSheetProps) {
-  const [paginationState, setPaginationState] = useState<{
-    resetKey: string;
-    count: number;
-  }>({ resetKey: "", count: CATEGORY_PAGE_SIZE });
+  const resetKey = group ? `${group.id}|${monthLabel}` : "";
+  const { visibleCount, remainingCount, loadMore } = usePagination(
+    expenses.length,
+    resetKey,
+    CATEGORY_PAGE_SIZE,
+  );
 
   if (!group) return null;
 
-  const resetKey = `${group.id}|${monthLabel}`;
-  const visibleCount =
-    paginationState.resetKey === resetKey
-      ? paginationState.count
-      : CATEGORY_PAGE_SIZE;
   const visibleExpenses = expenses.slice(0, visibleCount);
-  const remainingCount = expenses.length - visibleExpenses.length;
-
   const memberMap = new Map(members.map((m) => [m.id, m]));
 
   return (
@@ -128,114 +127,106 @@ export function CategoryDetailSheet({
           ) : (
             <>
               {visibleExpenses.map((exp) => {
-              const payer = memberMap.get(exp.paid_by);
-              const isMyExpense = exp.paid_by === currentMemberId;
-              const confirmedCount = exp.splits.filter(
-                (s) => s.status === "confirmed",
-              ).length;
-              const totalSplits = exp.splits.length;
-              const allDone =
-                totalSplits > 0 && confirmedCount === totalSplits;
+                const payer = memberMap.get(exp.paid_by);
+                const isMyExpense = exp.paid_by === currentMemberId;
+                const confirmedCount = exp.splits.filter(
+                  (s) => s.status === "confirmed",
+                ).length;
+                const totalSplits = exp.splits.length;
+                const allDone =
+                  totalSplits > 0 && confirmedCount === totalSplits;
 
-              const splitNames = exp.splits
-                .map((s) => memberMap.get(s.member_id)?.display_name ?? "Bạn")
-                .join(", ");
+                const splitNames = exp.splits
+                  .map((s) => memberMap.get(s.member_id)?.display_name ?? "Bạn")
+                  .join(", ");
 
-              return (
-                <div
-                  key={exp.id}
-                  role={onSelectExpense ? "button" : undefined}
-                  tabIndex={onSelectExpense ? 0 : undefined}
-                  onClick={() => onSelectExpense?.(exp)}
-                  onKeyDown={(e) => {
-                    if (
-                      onSelectExpense &&
-                      (e.key === "Enter" || e.key === " ")
-                    ) {
-                      e.preventDefault();
-                      onSelectExpense(exp);
-                    }
-                  }}
-                  className={`rounded-2xl border border-slate-200/70 bg-white/85 p-3.5 shadow-2xs transition-all ${
-                    onSelectExpense
-                      ? "cursor-pointer hover:bg-white active:scale-[0.99]"
-                      : ""
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <p className="truncate text-sm font-bold text-slate-900">
-                          {exp.title}
+                return (
+                  <div
+                    key={exp.id}
+                    role={onSelectExpense ? "button" : undefined}
+                    tabIndex={onSelectExpense ? 0 : undefined}
+                    onClick={() => onSelectExpense?.(exp)}
+                    onKeyDown={(e) => {
+                      if (
+                        onSelectExpense &&
+                        (e.key === "Enter" || e.key === " ")
+                      ) {
+                        e.preventDefault();
+                        onSelectExpense(exp);
+                      }
+                    }}
+                    className={`rounded-2xl border border-slate-200/70 bg-white/85 p-3.5 shadow-2xs transition-all ${
+                      onSelectExpense
+                        ? "cursor-pointer hover:bg-white active:scale-[0.99]"
+                        : ""
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <p className="truncate text-sm font-bold text-slate-900">
+                            {exp.title}
+                          </p>
+                          {allDone ? (
+                            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                              <CheckCircle2 className="h-3 w-3" />
+                              Đã xong
+                            </span>
+                          ) : (
+                            <span className="shrink-0 rounded-full bg-slate-900/5 px-2 py-0.5 text-[10px] font-semibold text-slate-600 tabular-nums">
+                              Đã trả {confirmedCount}/{totalSplits}
+                            </span>
+                          )}
+                        </div>
+
+                        <p className="mt-1 text-xs text-slate-600">
+                          <strong
+                            className={
+                              isMyExpense
+                                ? "font-semibold text-[#007AFF]"
+                                : "font-semibold text-slate-800"
+                            }
+                          >
+                            {formatMemberName(payer, currentMemberId)}
+                          </strong>{" "}
+                          ứng tiền
                         </p>
-                        {allDone ? (
-                          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
-                            <CheckCircle2 className="h-3 w-3" />
-                            Đã xong
-                          </span>
-                        ) : (
-                          <span className="shrink-0 rounded-full bg-slate-900/5 px-2 py-0.5 text-[10px] font-semibold text-slate-600 tabular-nums">
-                            Đã trả {confirmedCount}/{totalSplits}
-                          </span>
+
+                        {splitNames && (
+                          <p className="mt-0.5 truncate text-[11px] text-slate-500">
+                            Chia cho: {splitNames}
+                          </p>
                         )}
+
+                        <p className="mt-1 flex items-center gap-1 text-[11px] text-slate-400">
+                          <Clock className="h-3 w-3" />
+                          <span>
+                            {formatVNShortDateTime(
+                              exp.spent_at || exp.created_at,
+                            )}
+                          </span>
+                        </p>
                       </div>
 
-                      <p className="mt-1 text-xs text-slate-600">
-                        <strong
-                          className={
-                            isMyExpense
-                              ? "font-semibold text-[#007AFF]"
-                              : "font-semibold text-slate-800"
-                          }
-                        >
-                          {payer?.display_name ?? "Thành viên"}
-                          {isMyExpense ? " (Bạn)" : ""}
-                          {payer?.left_at ? " (Đã rời)" : ""}
-                        </strong>{" "}
-                        ứng tiền
-                      </p>
-
-                      {splitNames && (
-                        <p className="mt-0.5 truncate text-[11px] text-slate-500">
-                          Chia cho: {splitNames}
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <p className="text-sm font-bold text-slate-900 tabular-nums">
+                          {formatVND(exp.total_amount)}
                         </p>
-                      )}
-
-                      <p className="mt-1 flex items-center gap-1 text-[11px] text-slate-400">
-                        <Clock className="h-3 w-3" />
-                        <span>
-                          {formatShortDateTime(exp.spent_at || exp.created_at)}
-                        </span>
-                      </p>
-                    </div>
-
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      <p className="text-sm font-bold text-slate-900 tabular-nums">
-                        {formatVND(exp.total_amount)}
-                      </p>
-                      {onSelectExpense && (
-                        <ChevronRight className="h-4 w-4 text-slate-300" />
-                      )}
+                        {onSelectExpense && (
+                          <ChevronRight className="h-4 w-4 text-slate-300" />
+                        )}
+                      </div>
                     </div>
                   </div>
-                </div>
-              );
-            })}
+                );
+              })}
 
-              {remainingCount > 0 && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setPaginationState({
-                      resetKey,
-                      count: visibleCount + CATEGORY_PAGE_SIZE,
-                    })
-                  }
-                  className="flex w-full items-center justify-center rounded-2xl border border-slate-200/80 bg-white/85 py-2.5 text-xs font-semibold text-slate-700 transition-all hover:bg-white active:scale-[0.98]"
-                >
-                  Xem thêm (còn {remainingCount} khoản)
-                </button>
-              )}
+              <LoadMoreButton
+                remainingCount={remainingCount}
+                unitLabel="khoản"
+                onClick={loadMore}
+                className="flex w-full items-center justify-center rounded-2xl border border-slate-200/80 bg-white/85 py-2.5 text-xs font-semibold text-slate-700 transition-all hover:bg-white active:scale-[0.98]"
+              />
             </>
           )}
         </div>
