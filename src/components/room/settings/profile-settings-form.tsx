@@ -3,11 +3,16 @@
 import { BankPicker } from "@/components/bank-picker";
 import { useRoomData } from "@/components/room-data-provider";
 import { isMoMoBin, isZaloPayBin } from "@/lib/banks";
+import {
+  RPC_TIMEOUT_MESSAGE,
+  isRpcTimeoutError,
+  withRpcTimeout,
+} from "@/lib/offline";
 import { createClient } from "@/lib/supabase/client";
 import { updateMemberProfile } from "@/lib/supabase/room-service";
 import type { RoomMember } from "@/types";
 import { CreditCard, Loader2, PlaneTakeoff, Save, User } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 
 interface MemberPatch {
   display_name: string;
@@ -19,12 +24,18 @@ interface MemberPatch {
 }
 
 export function ProfileSettingsForm() {
-  const { currentMember, notifyRoomUpdated, optimisticUpdateMember } =
-    useRoomData();
+  const {
+    currentMember,
+    isOnline,
+    notifyRoomUpdated,
+    optimisticUpdateMember,
+    refreshRoomData,
+  } = useRoomData();
 
   const [saving, setSaving] = useState(false);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const inFlightRef = useRef(false);
 
   const memberSyncKey = [
     currentMember?.id ?? "no-member",
@@ -37,7 +48,11 @@ export function ProfileSettingsForm() {
   ].join("|");
 
   async function handleSaveProfile(patch: MemberPatch) {
-    if (saving) return;
+    if (inFlightRef.current || saving) return;
+    if (!isOnline) {
+      setSaveError("Đang ngoại tuyến — cần có mạng để lưu thay đổi.");
+      return;
+    }
     setSaveNotice(null);
     setSaveError(null);
 
@@ -46,13 +61,12 @@ export function ProfileSettingsForm() {
       return;
     }
 
+    inFlightRef.current = true;
     setSaving(true);
     try {
       const supabase = createClient();
-      const { error } = await updateMemberProfile(
-        supabase,
-        currentMember.id,
-        patch,
+      const { error } = await withRpcTimeout(
+        updateMemberProfile(supabase, currentMember.id, patch),
       );
 
       if (error) {
@@ -63,9 +77,15 @@ export function ProfileSettingsForm() {
       optimisticUpdateMember(patch);
       notifyRoomUpdated("room_or_member_updated");
       setSaveNotice("Đã lưu cài đặt hồ sơ của bạn.");
-    } catch {
-      setSaveError("Có lỗi kết nối xảy ra.");
+    } catch (err) {
+      if (isRpcTimeoutError(err)) {
+        setSaveError(RPC_TIMEOUT_MESSAGE);
+        void refreshRoomData();
+      } else {
+        setSaveError("Có lỗi kết nối xảy ra.");
+      }
     } finally {
+      inFlightRef.current = false;
       setSaving(false);
     }
   }
@@ -92,6 +112,7 @@ export function ProfileSettingsForm() {
         key={memberSyncKey}
         member={currentMember}
         saving={saving}
+        isOnline={isOnline}
         onSave={handleSaveProfile}
       />
     </section>
@@ -101,10 +122,12 @@ export function ProfileSettingsForm() {
 function ProfileFormFields({
   member,
   saving,
+  isOnline,
   onSave,
 }: {
   member: RoomMember;
   saving: boolean;
+  isOnline: boolean;
   onSave: (patch: MemberPatch) => Promise<void>;
 }) {
   const [displayName, setDisplayName] = useState(member?.display_name ?? "");
@@ -272,13 +295,18 @@ function ProfileFormFields({
 
       <button
         type="submit"
-        disabled={saving}
-        className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#007AFF] px-4 py-3 text-sm font-semibold text-white shadow-lg shadow-blue-500/25 transition-all duration-200 hover:brightness-105 active:scale-[0.97] disabled:opacity-60"
+        disabled={saving || !isOnline}
+        className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#007AFF] px-4 py-3 text-sm font-semibold text-white shadow-lg shadow-blue-500/25 transition-all duration-200 hover:brightness-105 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-50"
       >
         {saving ? (
           <>
             <Loader2 className="h-4 w-4 animate-spin" />
             Đang lưu...
+          </>
+        ) : !isOnline ? (
+          <>
+            <Save className="h-4 w-4" />
+            Cần có mạng để lưu thay đổi
           </>
         ) : (
           <>

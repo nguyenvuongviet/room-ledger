@@ -23,12 +23,14 @@ import {
   groupItemsByVNDay,
   parseCycleYearMonth,
 } from "@/lib/date";
+import { submitExpenseBatch } from "@/lib/expense-submit";
 import { computeRoomBalances, getExpenseActionSummary } from "@/lib/finance";
 import {
   formatMemberName,
   formatVND,
   normalizeVietnameseText,
 } from "@/lib/format";
+import { removeOfflineExpenseDraft, useOfflineDrafts } from "@/lib/offline";
 import {
   isIosBrowserNotStandalone,
   isPushOptedOut,
@@ -39,6 +41,8 @@ import {
 import type { ExpenseGroupId, PaySplitItem, RoomMember } from "@/types";
 import {
   Bell,
+  CloudUpload,
+  Loader2,
   Plus,
   ReceiptText,
   TrendingDown,
@@ -46,7 +50,7 @@ import {
   X,
 } from "lucide-react";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { ExpenseListRow } from "./expense-list-row";
 
 const DASHBOARD_FILTER_LABELS: Record<ExpenseGroupId, string> = {
@@ -70,9 +74,12 @@ export function RoomDashboard() {
     selectedCycleLabel,
     isViewingPastCycle,
     expenses,
+    isOnline,
     pushEnabled,
     setPushEnabled,
     selectCycle,
+    refreshRoomData,
+    notifyRoomUpdated,
     optimisticUpdateSplitStatus,
     optimisticDeleteExpense,
   } = useRoomData();
@@ -84,6 +91,14 @@ export function RoomDashboard() {
   );
   const [promptDismissed, setPromptDismissed] = useState(false);
   const [enablingPush, setEnablingPush] = useState(false);
+  const [syncingDrafts, setSyncingDrafts] = useState(false);
+  const [draftSyncError, setDraftSyncError] = useState<string | null>(null);
+  const draftSyncInFlightRef = useRef(false);
+  const offlineDrafts = useOfflineDrafts(room.id);
+  const totalDraftItemCount = useMemo(
+    () => offlineDrafts.reduce((sum, d) => sum + d.items.length, 0),
+    [offlineDrafts],
+  );
   const [payContext, setPayContext] = useState<{
     splits: PaySplitItem[];
     toMember: RoomMember | undefined;
@@ -218,6 +233,76 @@ export function RoomDashboard() {
   const myBalance = balancesByMember.get(currentMember.id) ?? 0;
   const isPositive = myBalance >= 0;
 
+  async function handleSendOfflineDrafts() {
+    if (
+      draftSyncInFlightRef.current ||
+      !isOnline ||
+      offlineDrafts.length === 0
+    ) {
+      return;
+    }
+    draftSyncInFlightRef.current = true;
+    setDraftSyncError(null);
+    setSyncingDrafts(true);
+
+    try {
+      let anySucceeded = false;
+      let firstErr: string | null = null;
+
+      for (const draft of offlineDrafts) {
+        const payerName =
+          memberMap.get(draft.paidBy)?.display_name ??
+          currentMember.display_name;
+
+        const res = await submitExpenseBatch({
+          roomId: room.id,
+          paidBy: draft.paidBy,
+          currentMemberId: currentMember.id,
+          currentMemberName: currentMember.display_name,
+          payerName,
+          items: draft.items,
+          selectedIds: draft.selectedIds,
+          splitMode: draft.splitMode,
+          customAmounts: draft.customAmounts,
+        });
+
+        if (res.succeededCount > 0 && res.failedCount === 0) {
+          removeOfflineExpenseDraft(room.id, draft.id);
+          anySucceeded = true;
+        } else {
+          if (res.succeededCount > 0) {
+            anySucceeded = true;
+          }
+          if (!firstErr && res.error) {
+            firstErr = res.error;
+          }
+          if (res.timedOut) {
+            break;
+          }
+        }
+      }
+
+      if (anySucceeded) {
+        if (isViewingPastCycle && openCycle) {
+          await selectCycle(openCycle.id);
+        }
+        await refreshRoomData();
+        notifyRoomUpdated("expense_created");
+      } else if (firstErr) {
+        await refreshRoomData();
+      }
+
+      if (firstErr) {
+        setDraftSyncError(firstErr);
+      }
+    } catch {
+      setDraftSyncError("Không thể gửi bản nháp lúc này. Vui lòng thử lại.");
+    } finally {
+      draftSyncInFlightRef.current = false;
+      setSyncingDrafts(false);
+    }
+  }
+
   return (
     <div className="px-4 pt-2 pb-4">
       {isViewingPastCycle && openCycle && (
@@ -232,6 +317,41 @@ export function RoomDashboard() {
           >
             Về {openCycleLabel}
           </button>
+        </div>
+      )}
+
+      {/* Offline Draft Queue Reminder */}
+      {totalDraftItemCount > 0 && (
+        <div className="mb-3 space-y-2 rounded-2xl border border-sky-200/80 bg-sky-50/90 px-3.5 py-2.5 text-xs text-slate-800 shadow-2xs">
+          <div className="flex items-center justify-between gap-2.5">
+            <div className="flex min-w-0 items-center gap-2">
+              <CloudUpload className="h-4 w-4 shrink-0 text-[#0066D6]" />
+              <p className="min-w-0 truncate font-medium">
+                Bạn có <strong>{totalDraftItemCount}</strong> khoản nháp chưa
+                gửi
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={!isOnline || syncingDrafts}
+              onClick={() => void handleSendOfflineDrafts()}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-linear-to-r from-sky-500 to-blue-600 px-3 py-1.5 text-[11px] font-semibold text-white shadow-sm shadow-blue-600/20 ring-1 ring-inset ring-white/20 transition-all hover:brightness-105 active:scale-[0.97] disabled:cursor-not-allowed disabled:bg-slate-200 disabled:bg-none disabled:text-slate-500 disabled:shadow-none"
+            >
+              {syncingDrafts ? (
+                <>
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                  <span>Đang gửi...</span>
+                </>
+              ) : (
+                <span>Gửi ngay</span>
+              )}
+            </button>
+          </div>
+          {draftSyncError && (
+            <p className="rounded-xl bg-amber-500/15 px-2.5 py-1.5 text-[11px] font-medium text-amber-900">
+              {draftSyncError}
+            </p>
+          )}
         </div>
       )}
 
@@ -526,6 +646,7 @@ export function RoomDashboard() {
         deletingId={deletingId}
         deleteError={deleteError}
         canDelete={!isViewingPastCycle}
+        isOnline={isOnline}
         onClose={closeExpenseDetail}
         onPaySplit={(split, payer) => {
           if (!activeSelectedExpense) return;

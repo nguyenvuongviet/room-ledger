@@ -44,6 +44,7 @@ export function StatsView() {
     monthlyTotalsByKey,
     selectCycle,
     expenses,
+    isOnline,
     optimisticUpdateSplitStatus,
     optimisticDeleteExpense,
   } = useRoomData();
@@ -373,6 +374,7 @@ export function StatsView() {
         deletingId={deletingId}
         deleteError={deleteError}
         canDelete={!isViewingPastCycle}
+        isOnline={isOnline}
         onClose={closeExpenseDetail}
         onPaySplit={(split, payer) => {
           if (!activeSelectedExpense) return;

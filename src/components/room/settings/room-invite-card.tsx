@@ -2,19 +2,31 @@
 
 import { useRoomData } from "@/components/room-data-provider";
 import { useCopyFeedback } from "@/hooks/use-copy-feedback";
+import {
+  RPC_TIMEOUT_MESSAGE,
+  isRpcTimeoutError,
+  withRpcTimeout,
+} from "@/lib/offline";
 import { createClient } from "@/lib/supabase/client";
 import { updateRoomName } from "@/lib/supabase/room-service";
 import { Check, Copy, Loader2, Pencil, Share2, X } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 export function RoomInviteCard() {
-  const { room, notifyRoomUpdated, optimisticUpdateRoom } = useRoomData();
+  const {
+    room,
+    isOnline,
+    notifyRoomUpdated,
+    optimisticUpdateRoom,
+    refreshRoomData,
+  } = useRoomData();
   const { copiedKey, copyText } = useCopyFeedback();
 
   const [editingRoomName, setEditingRoomName] = useState(false);
   const [roomNameDraft, setRoomNameDraft] = useState(room.name);
   const [savingRoomName, setSavingRoomName] = useState(false);
   const [roomNameError, setRoomNameError] = useState<string | null>(null);
+  const renameInFlightRef = useRef(false);
 
   const copiedCode = copiedKey === "code";
   const copiedLink = copiedKey === "link";
@@ -44,18 +56,25 @@ export function RoomInviteCard() {
   }
 
   async function handleSaveRoomName() {
-    if (savingRoomName) return;
+    if (renameInFlightRef.current || savingRoomName) return;
+    if (!isOnline) {
+      setRoomNameError("Đang ngoại tuyến — cần có mạng để đổi tên phòng.");
+      return;
+    }
     const trimmed = roomNameDraft.trim();
     if (!trimmed) {
       setRoomNameError("Tên phòng không được để trống.");
       return;
     }
 
+    renameInFlightRef.current = true;
     setRoomNameError(null);
     setSavingRoomName(true);
     try {
       const supabase = createClient();
-      const { error } = await updateRoomName(supabase, room.id, trimmed);
+      const { error } = await withRpcTimeout(
+        updateRoomName(supabase, room.id, trimmed),
+      );
 
       if (error) {
         setRoomNameError(error);
@@ -65,9 +84,15 @@ export function RoomInviteCard() {
       optimisticUpdateRoom({ name: trimmed });
       notifyRoomUpdated("room_or_member_updated");
       setEditingRoomName(false);
-    } catch {
-      setRoomNameError("Có lỗi kết nối xảy ra.");
+    } catch (err) {
+      if (isRpcTimeoutError(err)) {
+        setRoomNameError(RPC_TIMEOUT_MESSAGE);
+        void refreshRoomData();
+      } else {
+        setRoomNameError("Có lỗi kết nối xảy ra.");
+      }
     } finally {
+      renameInFlightRef.current = false;
       setSavingRoomName(false);
     }
   }
@@ -92,7 +117,7 @@ export function RoomInviteCard() {
                 />
                 <button
                   type="button"
-                  disabled={savingRoomName}
+                  disabled={savingRoomName || !isOnline}
                   onClick={handleSaveRoomName}
                   aria-label="Lưu tên phòng"
                   className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#007AFF] text-white shadow-xs active:scale-[0.95] disabled:opacity-60"
@@ -129,14 +154,15 @@ export function RoomInviteCard() {
               </h2>
               <button
                 type="button"
+                disabled={!isOnline}
                 onClick={() => {
                   setRoomNameDraft(room.name);
                   setRoomNameError(null);
                   setEditingRoomName(true);
                 }}
                 aria-label="Đổi tên phòng"
-                title="Đổi tên phòng"
-                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-900/5 hover:text-[#007AFF]"
+                title={isOnline ? "Đổi tên phòng" : "Cần có mạng để đổi tên phòng"}
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-900/5 hover:text-[#007AFF] disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <Pencil className="h-3.5 w-3.5" />
               </button>

@@ -1,9 +1,10 @@
 "use client";
 
+import { useMusic } from "@/components/music-provider";
 import { useRoomData } from "@/components/room-data-provider";
 import { RoomSwitcherSheet } from "@/components/room-switcher-sheet";
 import { CycleSwitcherSheet } from "@/components/room/cycle-switcher-sheet";
-import { Calendar, ChevronDown, Loader2 } from "lucide-react";
+import { Calendar, ChevronDown, Disc3, Loader2, Music2 } from "lucide-react";
 import { usePathname } from "next/navigation";
 import { useMemo, useState } from "react";
 
@@ -27,6 +28,7 @@ export function RoomTopHeader() {
 
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [cycleSwitcherOpen, setCycleSwitcherOpen] = useState(false);
+  const { isEnabled: isMusicEnabled, toggleMusic } = useMusic();
 
   const activeMemberCount = useMemo(
     () => members.filter((m) => !m.left_at).length,
@@ -46,7 +48,7 @@ export function RoomTopHeader() {
   return (
     <>
       <header className="relative z-40 flex items-center justify-between gap-2 px-4 pt-5 pb-2">
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1">
           <button
             type="button"
             onClick={() => setSwitcherOpen(true)}
@@ -67,31 +69,75 @@ export function RoomTopHeader() {
           </p>
         </div>
 
-        {!isSettingsPage && (
-          <button
-            type="button"
-            onClick={() => setCycleSwitcherOpen(true)}
-            className={`liquid-glass-pill inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition-all duration-200 hover:bg-white active:scale-[0.97] ${
-              isViewingPastCycle
-                ? "bg-amber-50/90 text-amber-800 ring-1 ring-amber-200/80"
-                : "text-sky-600"
-            }`}
-          >
-            {loadingCycle ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Calendar className="h-3.5 w-3.5" />
-            )}
-            <span className="tabular-nums">{selectedCycleLabel}</span>
-            {hasPastPendingDot && (
-              <span
-                className="h-1.5 w-1.5 rounded-full bg-amber-500"
-                title="Có kỳ cũ chưa chốt hết"
+        <div className="flex shrink-0 items-center gap-2">
+          {!isSettingsPage && (
+            <button
+              type="button"
+              onClick={() => setCycleSwitcherOpen(true)}
+              className={`liquid-glass-pill inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition-all duration-200 hover:bg-white active:scale-[0.97] ${
+                isViewingPastCycle
+                  ? "bg-amber-50/90 text-amber-800 ring-1 ring-amber-200/80"
+                  : "text-sky-600"
+              }`}
+            >
+              {loadingCycle ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Calendar className="h-3.5 w-3.5" />
+              )}
+              <span className="tabular-nums">{selectedCycleLabel}</span>
+              {hasPastPendingDot && (
+                <span
+                  className="h-1.5 w-1.5 rounded-full bg-amber-500"
+                  title="Có kỳ cũ chưa chốt hết"
+                />
+              )}
+              <ChevronDown className="h-3.5 w-3.5 opacity-70" />
+            </button>
+          )}
+        </div>
+
+        {/* Nút bật tắt nhạc nền */}
+        <button
+          type="button"
+          onClick={toggleMusic}
+          aria-label={isMusicEnabled ? "Tắt nhạc nền" : "Bật nhạc nền"}
+          title={isMusicEnabled ? "Tắt nhạc nền" : "Bật nhạc nền"}
+          aria-pressed={isMusicEnabled}
+          className={`relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-all duration-200 active:scale-90 ${
+            isMusicEnabled
+              ? "bg-linear-to-tr from-blue-600 to-sky-500 text-white shadow-md shadow-blue-500/30 ring-2 ring-blue-400/40"
+              : "bg-white/90 text-slate-400 ring-1 ring-slate-200/80 hover:text-slate-600"
+          }`}
+        >
+          {isMusicEnabled ? (
+            <>
+              {/* Vòng sóng âm lan tỏa nhẹ báo hiệu nhạc đang phát */}
+              <span className="pointer-events-none absolute inset-0 animate-[ping_2.8s_cubic-bezier(0,0,0.2,1)_infinite] rounded-full bg-sky-400/25" />
+
+              {/* Đĩa than lớn xoay tròn */}
+              <Disc3
+                strokeWidth={2.2}
+                className="relative h-6 w-6 animate-[spin_5s_linear_infinite]"
               />
-            )}
-            <ChevronDown className="h-3.5 w-3.5 opacity-70" />
-          </button>
-        )}
+
+              {/* Huy hiệu nốt nhạc ở góc dưới phải -> nhìn phát biết ngay là nhạc */}
+              <span className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-white text-blue-600 shadow-sm ring-1 ring-blue-100">
+                <Music2 strokeWidth={2.6} className="h-2.5 w-2.5" />
+              </span>
+            </>
+          ) : (
+            <span className="relative inline-flex items-center justify-center">
+              <Disc3 strokeWidth={2} className="h-6 w-6 opacity-55" />
+              {/* Huy hiệu nốt nhạc màu xám khi tắt */}
+              <span className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-slate-100 text-slate-400 ring-1 ring-slate-200">
+                <Music2 strokeWidth={2.5} className="h-2.5 w-2.5" />
+              </span>
+              {/* Đường gạch chéo báo tắt tiếng */}
+              <span className="absolute h-[1.8px] w-5 -rotate-45 rounded-full bg-slate-400" />
+            </span>
+          )}
+        </button>
       </header>
 
       <RoomSwitcherSheet

@@ -30,6 +30,7 @@ interface ExpenseDetailModalProps {
   deletingId: string | null;
   deleteError: string | null;
   canDelete?: boolean;
+  isOnline?: boolean;
   onClose: () => void;
   onPaySplit: (split: ExpenseSplit, toMember: RoomMember | undefined) => void;
   onSplitAction: (
@@ -122,6 +123,7 @@ export function ExpenseDetailModal({
   deletingId,
   deleteError,
   canDelete = true,
+  isOnline = true,
   onClose,
   onPaySplit,
   onSplitAction,
@@ -234,6 +236,13 @@ export function ExpenseDetailModal({
             Chi tiết & Trạng thái trả
           </h4>
 
+          {!isOnline && (
+            <div className="mb-2.5 rounded-xl bg-amber-500/15 px-3 py-2 text-xs font-medium text-amber-900 ring-1 ring-amber-500/30">
+              Đang ngoại tuyến — cần có mạng để thanh toán, xác nhận, hoàn tác
+              hoặc xóa khoản chi.
+            </div>
+          )}
+
           {visibleActionError && (
             <div className="mb-2.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
               {visibleActionError}
@@ -301,7 +310,7 @@ export function ExpenseDetailModal({
                               type="button"
                               title="Xác nhận đã thu trực tiếp"
                               aria-label="Xác nhận đã thu trực tiếp"
-                              disabled={isBusy}
+                              disabled={isBusy || !isOnline}
                               onClick={() =>
                                 setConfirmState({
                                   expenseId: expense.id,
@@ -331,7 +340,7 @@ export function ExpenseDetailModal({
                                 type="button"
                                 title="Xác nhận đã nhận"
                                 aria-label="Xác nhận đã nhận"
-                                disabled={isBusy}
+                                disabled={isBusy || !isOnline}
                                 onClick={() =>
                                   void handleRunSplitAction(split, "confirm")
                                 }
@@ -350,7 +359,7 @@ export function ExpenseDetailModal({
                                 type="button"
                                 title="Chưa nhận được tiền"
                                 aria-label="Chưa nhận được tiền"
-                                disabled={isBusy}
+                                disabled={isBusy || !isOnline}
                                 onClick={() =>
                                   void handleRunSplitAction(split, "reset")
                                 }
@@ -369,7 +378,7 @@ export function ExpenseDetailModal({
                               type="button"
                               title="Hoàn tác về Chưa trả"
                               aria-label="Hoàn tác về Chưa trả"
-                              disabled={isBusy}
+                              disabled={isBusy || !isOnline}
                               onClick={() =>
                                 setConfirmState({
                                   expenseId: expense.id,
@@ -398,8 +407,9 @@ export function ExpenseDetailModal({
                           {isMe && split.status === "unpaid" && (
                             <button
                               type="button"
+                              disabled={!isOnline}
                               onClick={() => onPaySplit(split, payer)}
-                              className="whitespace-nowrap rounded-lg bg-linear-to-r from-sky-500 via-blue-600 to-blue-700 px-2 py-1 text-[11px] font-semibold text-white shadow-xs transition-all hover:brightness-105 active:scale-[0.97]"
+                              className="whitespace-nowrap rounded-lg bg-linear-to-r from-sky-500 via-blue-600 to-blue-700 px-2 py-1 text-[11px] font-semibold text-white shadow-xs transition-all hover:brightness-105 active:scale-[0.97] disabled:cursor-not-allowed disabled:bg-slate-200 disabled:bg-none disabled:text-slate-400 disabled:shadow-none"
                             >
                               Trả ngay
                             </button>
@@ -410,7 +420,7 @@ export function ExpenseDetailModal({
                               type="button"
                               title="Hoàn tác báo nhầm"
                               aria-label="Hoàn tác báo nhầm"
-                              disabled={isBusy}
+                              disabled={isBusy || !isOnline}
                               onClick={() =>
                                 void handleRunSplitAction(split, "reset")
                               }
@@ -506,7 +516,9 @@ export function ExpenseDetailModal({
               <button
                 type="button"
                 disabled={
-                  isDeleteBlockedByPayments || deletingId === expense.id
+                  !isOnline ||
+                  isDeleteBlockedByPayments ||
+                  deletingId === expense.id
                 }
                 onClick={() =>
                   setConfirmState({
@@ -515,7 +527,7 @@ export function ExpenseDetailModal({
                   })
                 }
                 className={`flex w-full items-center justify-center gap-2 rounded-2xl border px-4 py-3 text-sm font-semibold transition-all ${
-                  isDeleteBlockedByPayments
+                  !isOnline || isDeleteBlockedByPayments
                     ? "cursor-not-allowed border-slate-200/80 bg-slate-100/90 text-slate-400"
                     : "border-rose-200 bg-rose-50/90 text-rose-600 hover:bg-rose-100 active:scale-[0.97] disabled:opacity-50"
                 }`}
@@ -628,7 +640,7 @@ export function ExpenseDetailModal({
               </button>
               <button
                 type="button"
-                disabled={isPromptBusy}
+                disabled={isPromptBusy || !isOnline}
                 onClick={() => void handleConfirmPrompt()}
                 className={`flex flex-1 items-center justify-center gap-1.5 rounded-2xl py-2.5 text-sm font-semibold text-white transition-all active:scale-[0.98] disabled:opacity-60 ${
                   activePrompt.kind === "delete_expense"

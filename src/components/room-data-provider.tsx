@@ -1,5 +1,6 @@
 "use client";
 
+import { useNetworkStatus } from "@/hooks/use-network-status";
 import { useRoomRealtime } from "@/hooks/use-room-realtime";
 import { setLastRoomCookie } from "@/lib/cookies";
 import {
@@ -9,6 +10,13 @@ import {
   parseCycleYearMonth,
 } from "@/lib/date";
 import { formatPaymentMethod, formatVND } from "@/lib/format";
+import {
+  RPC_TIMEOUT_MESSAGE,
+  isRpcTimeoutError,
+  readRoomOfflineCache,
+  withRpcTimeout,
+  writeRoomOfflineCache,
+} from "@/lib/offline";
 import {
   triggerPushNotification,
   tryAutoSubscribePush,
@@ -78,6 +86,8 @@ interface RoomDataContextValue {
   pastCyclesWithMyPending: PastCycleAlert[];
   monthlyTotalsByKey: Record<string, number>;
   expenses: ExpenseItem[];
+  isOnline: boolean;
+  justReconnected: boolean;
   pushEnabled: boolean;
   setPushEnabled: (enabled: boolean) => void;
   selectCycle: (cycleId: string) => Promise<void>;
@@ -131,6 +141,9 @@ export function RoomDataProvider({
 
   const isRefreshingRef = useRef(false);
   const pendingRefreshRef = useRef(false);
+  const splitInFlightRef = useRef<Set<string>>(new Set());
+  const batchInFlightRef = useRef(false);
+  const deleteInFlightRef = useRef(false);
   const selectedCycleIdRef = useRef(selectedCycleId);
   const prevOpenCycleIdRef = useRef(
     initialData.cycles.find((c) => c.status === "open")?.id ??
@@ -225,7 +238,69 @@ export function RoomDataProvider({
     };
   }, [currentMember.user_id]);
 
+  const applyOfflineCache = useCallback(
+    (targetCycleId?: string) => {
+      const cached = readRoomOfflineCache(room.id);
+      if (!cached) return false;
+      setRoom(cached.room);
+      setMembers(cached.members);
+      setCycles(cached.cycles);
+      setCyclePendingSummaries(cached.cyclePendingSummaries);
+      setMonthlyTotalsByKey(cached.monthlyTotalsByKey);
+
+      const desiredCycleId =
+        targetCycleId || selectedCycleIdRef.current || cached.activeCycleId;
+      const cycleExpenses = desiredCycleId
+        ? cached.expensesByCycleId?.[desiredCycleId]
+        : undefined;
+      if (cycleExpenses) {
+        selectedCycleIdRef.current = desiredCycleId;
+        setSelectedCycleId(desiredCycleId);
+        setExpenses(cycleExpenses);
+      } else {
+        if (cached.activeCycleId) {
+          selectedCycleIdRef.current = cached.activeCycleId;
+          setSelectedCycleId(cached.activeCycleId);
+        }
+        setExpenses(cached.expenses);
+      }
+      return true;
+    },
+    [room.id],
+  );
+
+  useEffect(() => {
+    let active = true;
+    async function syncCacheOnMount() {
+      await Promise.resolve();
+      if (!active) return;
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        applyOfflineCache(initialData.activeCycleId);
+        return;
+      }
+      writeRoomOfflineCache(initialData.room.id, {
+        room: initialData.room,
+        members: initialData.members,
+        cycles: initialData.cycles,
+        activeCycleId: initialData.activeCycleId,
+        expenses: initialData.expenses,
+        cyclePendingSummaries: initialData.cyclePendingSummaries,
+        monthlyTotalsByKey: initialData.monthlyTotalsByKey,
+        cachedAt: new Date().toISOString(),
+      });
+    }
+    void syncCacheOnMount();
+    return () => {
+      active = false;
+    };
+  }, [applyOfflineCache, initialData]);
+
   const refreshRoomData = useCallback(async () => {
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      applyOfflineCache();
+      return;
+    }
+
     if (isRefreshingRef.current) {
       pendingRefreshRef.current = true;
       return;
@@ -246,11 +321,22 @@ export function RoomDataProvider({
         lastRolloverCheckRef.current = { ymKey: currentVnKey, ts: now };
       }
 
-      const snapshot = await fetchRoomSnapshot(supabase, room.id, {
-        selectedCycleId: selectedCycleIdRef.current,
-        currentMemberId: currentMember.id,
-        runRollover: shouldRunRollover,
-      });
+      const snapshot = await withRpcTimeout(
+        fetchRoomSnapshot(supabase, room.id, {
+          selectedCycleId: selectedCycleIdRef.current,
+          currentMemberId: currentMember.id,
+          runRollover: shouldRunRollover,
+        }),
+      );
+
+      if (snapshot.roomError || snapshot.membersError || snapshot.expensesError) {
+        applyOfflineCache();
+      }
+
+      const nextRoom =
+        !snapshot.roomError && snapshot.room ? snapshot.room : room;
+      const nextMembers =
+        !snapshot.membersError && snapshot.members ? snapshot.members : members;
 
       if (!snapshot.roomError && snapshot.room) {
         const updated = snapshot.room;
@@ -277,6 +363,9 @@ export function RoomDataProvider({
         snapshot.cycles[0] ??
         null;
 
+      let nextExpenses = expenses;
+      let nextCycleId = selectedCycleIdRef.current;
+
       // Auto-advance view if rollover created a new open cycle while user was on the previous open cycle
       if (
         newOpenCycle &&
@@ -286,6 +375,7 @@ export function RoomDataProvider({
       ) {
         prevOpenCycleIdRef.current = newOpenCycle.id;
         selectedCycleIdRef.current = newOpenCycle.id;
+        nextCycleId = newOpenCycle.id;
         setSelectedCycleId(newOpenCycle.id);
         const { expenses: newCycleExpenses } = await fetchExpensesForCycle(
           supabase,
@@ -293,6 +383,7 @@ export function RoomDataProvider({
           newOpenCycle.id,
         );
         if (newCycleExpenses) {
+          nextExpenses = newCycleExpenses;
           setExpenses(newCycleExpenses);
         }
       } else {
@@ -304,14 +395,29 @@ export function RoomDataProvider({
           snapshot.activeCycleId !== selectedCycleIdRef.current
         ) {
           selectedCycleIdRef.current = snapshot.activeCycleId;
+          nextCycleId = snapshot.activeCycleId;
           setSelectedCycleId(snapshot.activeCycleId);
         }
         if (!snapshot.expensesError && snapshot.expenses) {
+          nextExpenses = snapshot.expenses;
           setExpenses(snapshot.expenses);
         }
       }
+
+      if (!snapshot.roomError && !snapshot.expensesError && nextRoom) {
+        writeRoomOfflineCache(room.id, {
+          room: nextRoom,
+          members: nextMembers,
+          cycles: snapshot.cycles,
+          activeCycleId: nextCycleId,
+          expenses: nextExpenses,
+          cyclePendingSummaries: snapshot.cyclePendingSummaries,
+          monthlyTotalsByKey: snapshot.monthlyTotalsByKey,
+          cachedAt: new Date().toISOString(),
+        });
+      }
     } catch {
-      // Preserve current state cleanly on transient network failures
+      applyOfflineCache();
     } finally {
       isRefreshingRef.current = false;
       if (pendingRefreshRef.current) {
@@ -319,7 +425,7 @@ export function RoomDataProvider({
         void refreshRef.current();
       }
     }
-  }, [room.id, currentMember.id]);
+  }, [room, members, expenses, currentMember.id, applyOfflineCache]);
 
   const selectCycle = useCallback(
     async (cycleId: string) => {
@@ -327,34 +433,68 @@ export function RoomDataProvider({
       const reqId = ++cycleSwitchReqRef.current;
       selectedCycleIdRef.current = cycleId;
       setSelectedCycleId(cycleId);
+
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        const cached = readRoomOfflineCache(room.id);
+        const cachedCycleExpenses = cached?.expensesByCycleId?.[cycleId];
+        if (cachedCycleExpenses) {
+          setExpenses(cachedCycleExpenses);
+        }
+        return;
+      }
+
       setLoadingCycle(true);
 
       try {
         const supabase = createClient();
-        const { expenses: nextExpenses, error } = await fetchExpensesForCycle(
-          supabase,
-          room.id,
-          cycleId,
+        const { expenses: nextExpenses, error } = await withRpcTimeout(
+          fetchExpensesForCycle(supabase, room.id, cycleId),
         );
         if (cycleSwitchReqRef.current !== reqId) return;
         if (!error && nextExpenses) {
           setExpenses(nextExpenses);
+          writeRoomOfflineCache(room.id, {
+            room,
+            members,
+            cycles,
+            activeCycleId: cycleId,
+            expenses: nextExpenses,
+            cyclePendingSummaries,
+            monthlyTotalsByKey,
+            cachedAt: new Date().toISOString(),
+          });
+        } else {
+          const cached = readRoomOfflineCache(room.id);
+          const cachedCycleExpenses = cached?.expensesByCycleId?.[cycleId];
+          if (cachedCycleExpenses) {
+            setExpenses(cachedCycleExpenses);
+          }
         }
       } catch {
-        // Keep UI responsive; refreshRoomData will re-sync
+        const cached = readRoomOfflineCache(room.id);
+        const cachedCycleExpenses = cached?.expensesByCycleId?.[cycleId];
+        if (cachedCycleExpenses) {
+          setExpenses(cachedCycleExpenses);
+        }
       } finally {
         if (cycleSwitchReqRef.current === reqId) {
           setLoadingCycle(false);
         }
       }
     },
-    [room.id],
+    [room, members, cycles, cyclePendingSummaries, monthlyTotalsByKey],
   );
 
   const refreshRef = useRef(refreshRoomData);
   useEffect(() => {
     refreshRef.current = refreshRoomData;
   }, [refreshRoomData]);
+
+  const { isOnline, justReconnected } = useNetworkStatus({
+    onReconnect: () => {
+      void refreshRef.current();
+    },
+  });
 
   const { notifyRoomUpdated } = useRoomRealtime({
     roomId: room.id,
@@ -381,6 +521,16 @@ export function RoomDataProvider({
       paymentMethod: PaymentMethod | null = "cash",
       methodDisplayLabel?: string,
     ): Promise<ProviderActionResult> => {
+      if (splitInFlightRef.current.has(splitId)) {
+        return { error: null };
+      }
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        return {
+          error: "Đang ngoại tuyến — không thể thay đổi trạng thái lúc này.",
+        };
+      }
+      splitInFlightRef.current.add(splitId);
+
       const nextStatus: SplitStatus =
         action === "claim"
           ? "claimed"
@@ -436,11 +586,13 @@ export function RoomDataProvider({
 
       try {
         const supabase = createClient();
-        const { error } = await updateSplitPaymentStatus(supabase, {
-          splitId,
-          action,
-          paymentMethod,
-        });
+        const { error } = await withRpcTimeout(
+          updateSplitPaymentStatus(supabase, {
+            splitId,
+            action,
+            paymentMethod,
+          }),
+        );
 
         if (error) {
           setExpenses(prevExpenses);
@@ -501,9 +653,15 @@ export function RoomDataProvider({
         await refreshRef.current();
         notifyRoomUpdated("split_updated");
         return { error: null };
-      } catch {
+      } catch (err) {
         setExpenses(prevExpenses);
+        if (isRpcTimeoutError(err)) {
+          void refreshRef.current();
+          return { error: RPC_TIMEOUT_MESSAGE };
+        }
         return { error: "Có lỗi kết nối xảy ra." };
+      } finally {
+        splitInFlightRef.current.delete(splitId);
       }
     },
     [
@@ -529,10 +687,22 @@ export function RoomDataProvider({
       methodDisplayLabel?: string;
       counterpartMemberId?: string;
     }): Promise<BatchSplitActionResult> => {
+      if (batchInFlightRef.current) {
+        return { error: null, succeededIds: [], failedCount: 0 };
+      }
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        return {
+          error: "Đang ngoại tuyến — không thể thay đổi trạng thái lúc này.",
+          succeededIds: [],
+          failedCount: splitIds.length,
+        };
+      }
+
       const targetIdSet = new Set(splitIds);
       if (targetIdSet.size === 0) {
         return { error: null, succeededIds: [], failedCount: 0 };
       }
+      batchInFlightRef.current = true;
 
       const prevExpenses = expenses;
       const nowIso = new Date().toISOString();
@@ -552,6 +722,7 @@ export function RoomDataProvider({
       }
 
       if (matchedItems.length === 0) {
+        batchInFlightRef.current = false;
         return { error: null, succeededIds: [], failedCount: 0 };
       }
 
@@ -583,16 +754,18 @@ export function RoomDataProvider({
 
       try {
         const supabase = createClient();
-        const settled = await Promise.allSettled(
-          matchedItems.map(({ split }) =>
-            updateSplitPaymentStatus(supabase, {
-              splitId: split.id,
-              action,
-              paymentMethod:
-                action === "claim"
-                  ? (paymentMethod ?? "bank")
-                  : (paymentMethod ?? split.payment_method ?? "cash"),
-            }),
+        const settled = await withRpcTimeout(
+          Promise.allSettled(
+            matchedItems.map(({ split }) =>
+              updateSplitPaymentStatus(supabase, {
+                splitId: split.id,
+                action,
+                paymentMethod:
+                  action === "claim"
+                    ? (paymentMethod ?? "bank")
+                    : (paymentMethod ?? split.payment_method ?? "cash"),
+              }),
+            ),
           ),
         );
 
@@ -707,13 +880,23 @@ export function RoomDataProvider({
           succeededIds,
           failedCount,
         };
-      } catch {
+      } catch (err) {
         setExpenses(prevExpenses);
+        if (isRpcTimeoutError(err)) {
+          void refreshRef.current();
+          return {
+            error: RPC_TIMEOUT_MESSAGE,
+            succeededIds: [],
+            failedCount: matchedItems.length,
+          };
+        }
         return {
           error: "Có lỗi kết nối xảy ra.",
           succeededIds: [],
           failedCount: matchedItems.length,
         };
+      } finally {
+        batchInFlightRef.current = false;
       }
     },
     [
@@ -738,12 +921,22 @@ export function RoomDataProvider({
 
   const optimisticDeleteExpense = useCallback(
     async (expenseId: string): Promise<ProviderActionResult> => {
+      if (deleteInFlightRef.current) {
+        return { error: null };
+      }
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        return { error: "Đang ngoại tuyến — không thể xóa khoản chi lúc này." };
+      }
+      deleteInFlightRef.current = true;
+
       const prevExpenses = expenses;
       setExpenses((curr) => curr.filter((e) => e.id !== expenseId));
 
       try {
         const supabase = createClient();
-        const { error } = await softDeleteExpenseRecord(supabase, expenseId);
+        const { error } = await withRpcTimeout(
+          softDeleteExpenseRecord(supabase, expenseId),
+        );
 
         if (error) {
           setExpenses(prevExpenses);
@@ -753,9 +946,15 @@ export function RoomDataProvider({
         notifyRoomUpdated("expense_deleted");
         await refreshRef.current();
         return { error: null };
-      } catch {
+      } catch (err) {
         setExpenses(prevExpenses);
+        if (isRpcTimeoutError(err)) {
+          void refreshRef.current();
+          return { error: RPC_TIMEOUT_MESSAGE };
+        }
         return { error: "Có lỗi kết nối xảy ra." };
+      } finally {
+        deleteInFlightRef.current = false;
       }
     },
     [expenses, notifyRoomUpdated],
@@ -779,6 +978,8 @@ export function RoomDataProvider({
       pastCyclesWithMyPending,
       monthlyTotalsByKey,
       expenses,
+      isOnline,
+      justReconnected,
       pushEnabled,
       setPushEnabled,
       selectCycle,
@@ -807,6 +1008,8 @@ export function RoomDataProvider({
       pastCyclesWithMyPending,
       monthlyTotalsByKey,
       expenses,
+      isOnline,
+      justReconnected,
       pushEnabled,
       selectCycle,
       refreshRoomData,

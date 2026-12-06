@@ -20,10 +20,10 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 - **Sản phẩm:** PWA quản lý chi tiêu phòng trọ **"Sổ trọ"** (Mobile-First, khung tối đa `max-w-md mx-auto`, toàn bộ UI tiếng Việt).
 - **Stack:** Next.js 16 (`16.4.6`, App Router, Turbopack, `cacheComponents: true`), React 19 (kèm React Compiler / ESLint rules `react-hooks/set-state-in-effect`, `react-hooks/purity`, `react-hooks/refs` & `preserve-manual-memoization`), TypeScript, Tailwind CSS v4, `@supabase/ssr`, `lucide-react`, `qrcode.react`, `web-push` (v4 named exports).
 - **Next.js 16 + `cacheComponents: true` Rules:**
-  - Dùng `src/proxy.ts` (`export async function proxy(...)`) thay cho `middleware.ts`; matcher loại trừ `api/`, `sw.js`, `manifest.webmanifest`, static assets và bỏ qua prefetch requests.
+  - Dùng `src/proxy.ts` (`export async function proxy(...)`) thay cho `middleware.ts`; matcher loại trừ `api/`, `music/`, `sw.js`, `manifest.webmanifest`, static assets (bao gồm `.mp3`/audio) và bỏ qua prefetch requests.
   - Vì `next.config.ts` bật `cacheComponents: true` (không cho phép `export const dynamic = "force-dynamic"`), mọi Server Component đọc `cookies()` / Supabase đều gọi `await connection()` từ `next/server`, bọc trong `<Suspense>`, và đặt `export const instant = false;` (`src/app/page.tsx`, `src/app/room/[roomId]/layout.tsx`).
   - Route Handler động (`/api/keep-alive`, `/api/vietqr-image`, `/api/push/send`) đều gọi `await connection()` trong handler (không dùng `export const runtime` hay `export const dynamic`).
-  - **Không** gọi `new Date()` / `Date.now()`, không đọc/ghi `ref.current` trong render hoặc trong callback gọi trực tiếp từ JSX render, không đọc `window.localStorage`, và không gọi `setState` đồng bộ trong `useEffect` (dùng `useIsClient()`, async function bên trong `useEffect`, hoặc state dẫn xuất `{ key, value }`).
+  - **Không** gọi `new Date()` / `Date.now()`, không đọc/ghi `ref.current` trong render hoặc trong callback gọi trực tiếp từ JSX render, không đọc `window.localStorage` trong render (dùng `useIsClient()` hoặc `useSyncExternalStore` với `getServerSnapshot` ổn định), và không gọi `setState` đồng bộ trong `useEffect` (dùng `useSyncExternalStore`, event listener hoặc async function bên trong `useEffect`).
   - Hỗ trợ cả `NEXT_PUBLIC_SUPABASE_ANON_KEY` và `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` trong `src/lib/supabase/{client,server}.ts`, `src/proxy.ts`, `src/app/api/keep-alive/route.ts`.
 
 ---
@@ -35,11 +35,14 @@ vercel.json                             # Vercel Singapore (sin1) + cron /api/ke
 supabase/
   └── schema.sql                        # Full PostgreSQL schema, RLS, RPCs (cleanup_abandoned_rooms 30d, create_room_with_owner, join_room_by_code, create_expense_with_splits, update_split_payment_status, soft_delete_expense 10m hard/soft, ensure_current_month_cycle 30d cleanup)
 public/
-  ├── sw.js                             # Web Push listener + notificationclick (POST_MESSAGE PUSH_NAVIGATE)
+  ├── music/
+  │   ├── .gitkeep                      # Giữ thư mục public/music/ sẵn trên Git để thả file ambient.mp3
+  │   └── README.md                     # Hướng dẫn đặt file public/music/ambient.mp3
+  ├── sw.js                             # Service Worker: cache app shell/icons/manifest (`sotro-shell-v1`) + Web Push listener + notificationclick (`PUSH_NAVIGATE`)
   ├── icon-192.png, icon-512.png
   └── apple-touch-icon.png
 src/
-  ├── proxy.ts                          # Auth guard, 1-year session cookie tolerance, exclude /api/* & assets
+  ├── proxy.ts                          # Auth guard, 1-year session cookie tolerance, exclude /api/*, /music/* & assets
   ├── types/
   │   ├── room.ts                       # Domain types: SplitStatus, PaymentMethod, PaymentUiMethod, ExpenseGroupId, SettlementCycle, CyclePendingSummary, RoomInfo, MyRoomSummary, RoomMember, ExpenseItem, ExpenseSplit, ExpenseAuditLog, BankInfo, PaySplitItem, UnpaidGroupByReceiver, ReceivableGroupByDebtor, YearMonth, RoomInitialData
   │   └── index.ts
@@ -48,8 +51,10 @@ src/
   │   ├── categories.ts                 # Single Source of Truth phân loại 4 nhóm chi tiêu: EXPENSE_GROUPS (food, supplies, utilities, other), QUICK_CATEGORY_CHIPS, getExpenseGroupById, classifyExpenseGroup
   │   ├── cookies.ts                    # LAST_ROOM_COOKIE_NAME ("sotro_last_room_id"), setLastRoomCookie, clearLastRoomCookie
   │   ├── date.ts                       # Single Source of Truth múi giờ Việt Nam (UTC+7): getVietnamDateParts, getVietnamYearMonth, getCurrentVNMonthYear, formatVNTime, formatVNShortDateTime, formatVNDayHeader, groupItemsByVNDay, formatMonthLabelPadded, formatCycleStorageName, parseCycleYearMonth, compareYearMonth, isSameYearMonth, formatYearMonthKey, parseYearMonthKey
+  │   ├── expense-submit.ts             # Shared batch expense RPC submitter (`submitExpenseBatch`) với timeout 15s & Web Push gộp theo người nợ (dùng chung cho ExpenseSheet & Offline Draft sync)
   │   ├── finance.ts                    # Single Source of Truth tính toán tài chính & chia tiền: splitAmountEqually, computeRoomBalances, getExpenseActionSummary, getExpensePersonalImpact, computeSettleOverview, groupUnpaidSplitsByReceiver, groupReceivablesByDebtor, shiftMonth, getMonthKey, computeMonthlyStats
   │   ├── format.ts                     # Single Source of Truth định dạng & tính biểu thức tiền tệ: formatVND, formatCompactVND, formatDotNumber, parseDigits, hasAmountExpression, evaluateAmountExpression, formatCalculatorExpression, appendCalculatorToken, appendCalculatorOperator, backspaceCalculatorExpression, normalizeVietnameseText, PAYMENT_METHOD_LABELS, formatPaymentMethod, formatMemberName
+  │   ├── offline.ts                    # Network resilience helpers: `withRpcTimeout` (15.000ms), `RPC_TIMEOUT_MESSAGE`, Offline Read Cache (`room_cache_${roomId}`), Offline Draft Store (`room_offline_drafts_${roomId}`) + `useOfflineDrafts` (`useSyncExternalStore`)
   │   ├── push-client.ts                # Service Worker registration, VAPID push subscribe/unsubscribe, tryAutoSubscribePush, triggerPushNotification
   │   ├── vietqr.ts                     # sanitizeTransferText, generateVietQRString, buildVietQrImageUrl, buildVietQrProxyUrl, buildBankDeepLink, buildMomoLink, buildZaloPayLink, rasterizeProxyImageToPngBlob, saveQRImageFromUrl
   │   └── supabase/
@@ -60,13 +65,14 @@ src/
   │   ├── index.ts                      # Re-export toàn bộ hooks dùng chung
   │   ├── use-copy-feedback.ts          # Copy state feedback kèm dọn timer khi unmount
   │   ├── use-daily-accordion.ts        # State thu gọn/mở rộng Daily Accordion theo scopeKey (mặc định mở 3 ngày gần nhất)
-  │   ├── use-expense-detail.ts         # Hook dùng chung cho ExpenseDetailModal: state selectedExpense, load & live-sync auditLogs, handleSplitAction, handleSoftDelete
+  │   ├── use-expense-detail.ts         # Hook dùng chung cho ExpenseDetailModal kèm inFlightRef lock: state selectedExpense, load & live-sync auditLogs, handleSplitAction, handleSoftDelete
   │   ├── use-is-client.ts              # SSR-safe client hydration hook (useSyncExternalStore)
+  │   ├── use-network-status.ts         # Hook theo dõi `navigator.onLine` + `online`/`offline` (`useSyncExternalStore`), kích hoạt `onReconnect` & cờ toast `justReconnected` (2s)
   │   ├── use-pagination.ts             # Phân trang tăng dần client-side (mặc định 15/lượt, tự reset theo resetKey)
   │   ├── use-push-notifications.ts     # Trạng thái quyền Web Push, iOS A2HS notice, bật/tắt & test push
   │   └── use-room-realtime.ts          # Channel 2 lớp room-sync-${roomId}, setAuth, reconnect, visibility sync, SW PUSH_NAVIGATE
   ├── app/
-  │   ├── globals.css                   # Safe-area backdrop (#dde8f8) với radial glow thuần xanh dương/sky, .no-scrollbar & Fintech Liquid Glass classes (.glass-card, .glass-input, .glass-dock [bg white/90 + blur 40px], .liquid-glass-pill, .liquid-glass-sheet)
+  │   ├── globals.css                   # Safe-area backdrop (#dde8f8) với radial glow thuần xanh dương/sky, .no-scrollbar, .animate-dock-slide-up & Fintech Liquid Glass classes (.glass-card, .glass-input, .glass-dock [bg white/90 + blur 40px], .liquid-glass-pill, .liquid-glass-sheet)
   │   ├── layout.tsx, manifest.ts
   │   ├── page.tsx                      # Điều hướng sotro_last_room_id / activeRooms[0] / /onboarding
   │   ├── login/page.tsx                # Đăng nhập / Đăng ký (hard reload window.location.replace)
@@ -77,24 +83,24 @@ src/
   │   │   ├── push/send/route.ts        # Gửi Web Push qua web-push (validate input, dọn subscription 404/410)
   │   │   └── vietqr-image/route.ts     # Proxy ảnh VietQR CORS-safe + ?download=1
   │   └── room/[roomId]/
-  │       ├── layout.tsx                # Server fetch song song via room-service (auto-rollover kỳ VN), render <RoomTopHeader /> phía trên {children} bên trong <RoomDataProvider key={`${roomId}:${user.id}`}>, pb-32 & <RoomBottomNav />
+  │       ├── layout.tsx                # Server fetch song song via room-service (auto-rollover kỳ VN), bọc <MusicProvider> quanh khung 4 tab bên trong <RoomDataProvider key={`${roomId}:${user.id}`}>, render <RoomTopHeader />, <OfflineBanner />, {children}, pb-32 & <RoomBottomNav />
   │       ├── loading.tsx
   │       ├── page.tsx                  # -> _components/room-dashboard
   │       ├── _components/
-  │       │   ├── room-dashboard.tsx    # Sổ chợ Personal-First Daily Ledger: lối tắt Trả gộp / Duyệt ngay, SearchFilterBar, DailyGroupSection + ExpenseListRow + LoadMoreButton
+  │       │   ├── room-dashboard.tsx    # Sổ chợ Personal-First Daily Ledger: nhắc & gửi nháp offline (`useOfflineDrafts` + `Gửi ngay`), lối tắt Trả gộp / Duyệt ngay, SearchFilterBar, DailyGroupSection + ExpenseListRow + LoadMoreButton
   │       │   └── expense-list-row.tsx  # Dòng chi tiêu theo góc nhìn cá nhân (dùng getExpensePersonalImpact + formatVNTime + formatMemberName)
   │       ├── settle/
   │       │   ├── page.tsx              # -> _components/settle-view
   │       │   └── _components/
-  │       │       ├── settle-view.tsx   # Điều phối 3 tab Cần trả / Chờ thu / Đã xong + ExpenseDetailModal + PaymentSheet
-  │       │       ├── pay-tab.tsx       # Nhóm khoản nợ theo chủ nợ, chọn trả gộp/lẻ & danh sách chờ duyệt
-  │       │       ├── collect-tab.tsx   # Nhóm khoản chờ thu theo người nợ, duyệt gộp / duyệt trực tiếp + hoàn tác
+  │       │       ├── settle-view.tsx   # Điều phối 3 tab Cần trả / Chờ thu / Đã xong + lock chống bấm đúp (`actionInFlightRef`) + ExpenseDetailModal + PaymentSheet
+  │       │       ├── pay-tab.tsx       # Nhóm khoản nợ theo chủ nợ, chọn trả gộp/lẻ & danh sách chờ duyệt (khóa nút khi `!isOnline`)
+  │       │       ├── collect-tab.tsx   # Nhóm khoản chờ thu theo người nợ, duyệt gộp / duyệt trực tiếp + hoàn tác (khóa nút khi `!isOnline`)
   │       │       ├── done-tab.tsx      # SearchFilterBar (chiều thu/trả + 4 nhóm), sắp xếp confirmed_at||paid_at||spent_at DESC, DailyGroupSection + LoadMoreButton
   │       │       └── group-overflow-footer.tsx # Thu gọn >5 khoản mỗi thẻ đối tác (Xem thêm +15 / Thu gọn)
   │       ├── stats/
   │       │   ├── page.tsx              # -> _components/stats-view
   │       │   └── _components/
-  │       │       ├── stats-view.tsx    # Thống kê đồng bộ theo kỳ + Hero Card + CategoryDetailSheet + ExpenseDetailModal + PaymentSheet
+  │       │       ├── stats-view.tsx    # Thống kê đồng bộ theo kỳ + Hero Card + CategoryDetailSheet + ExpenseDetailModal (`isOnline`) + PaymentSheet
   │       │       ├── trend-chart-card.tsx       # Biểu đồ cột xu hướng 6 tháng
   │       │       ├── category-breakdown-card.tsx # Phân bổ theo nhóm chi tiêu
   │       │       └── member-stats-card.tsx      # Đóng góp & tiêu dùng thành viên
@@ -107,40 +113,43 @@ src/
       │   ├── month-picker.tsx          # Component MonthPicker 1 chạm (active Sky-Ocean Blue, không cho nhập tay)
       │   └── search-filter-bar.tsx     # Thanh tìm kiếm .glass-input + dải chip lọc ngang Ocean Blue dùng chung
       ├── bank-picker.tsx               # Sheet tìm & chọn ngân hàng / Ví MoMo / Ví ZaloPay
+      ├── music-provider.tsx            # Context trình phát nhạc nền 1 chạm từ /music/ambient.mp3 (HTMLAudioElement, fade-in 350ms -> 0.35 / fade-out 250ms, useSyncExternalStore + localStorage, iOS Safari gesture unlock, MediaSession, fallback an toàn khi thiếu file)
+      ├── offline-banner.tsx            # Thanh báo mất mạng (`bg-amber-500/15`, `"Đang ngoại tuyến • Chỉ xem được dữ liệu gần nhất"`) & toast `"Đã kết nối lại mạng"` (2s) dưới RoomTopHeader
       ├── room-bottom-nav.tsx           # Bottom dock nổi bật: scrim gradient đáy màn hình + pill kính mờ đặc (.glass-dock) + Sky-Ocean Blue active pill
-      ├── room-data-provider.tsx        # Context state + selectedCycleId / selectCycle / pastCyclesWithMyPending + optimistic updates (đồng bộ paid_at/confirmed_at) + Web Push + useRoomRealtime
+      ├── room-data-provider.tsx        # Context state + Network Status (`isOnline`, `justReconnected`, auto-refresh khi online lại) + Offline Read Cache (`room_cache_${roomId}`) + Double-submit locks & 15s RPC timeout + selectedCycleId + optimistic updates + Web Push + useRoomRealtime
       ├── room-switcher-sheet.tsx       # Sheet chuyển nhanh nhiều phòng (z-50, Sky-Ocean Blue active card + nút "+ Tạo hoặc tham gia phòng mới" dẫn sang /onboarding)
-      ├── room-top-header.tsx           # Header dùng chung cho cả 4 tab trong layout.tsx: bộ chuyển phòng + pill chuyển kỳ tháng (tự ẩn ở /settings)
+      ├── room-top-header.tsx           # Header dùng chung cho cả 4 tab trong layout.tsx: bộ chuyển phòng + pill chuyển kỳ tháng (tự ẩn ở /settings) + nút bật/tắt nhạc nền 1 chạm (Volume2 / VolumeX)
       ├── expense/
       │   ├── amount-calculator-dock.tsx # Bàn phím máy tính dock đáy màn hình (5x4: 7-8-9 ÷ AC / 4-5-6 × Del / 1-2-3 − [=/OK] / 0-00 + [=/OK]) tự mở khi chạm ô Số tiền
-      │   ├── expense-sheet.tsx         # Sheet ghi 1 hoặc nhiều khoản chi (tách dòng Tên khoản chi + chọn 1 chạm 4 Danh mục [mặc định Chi tiêu khác]; ô Số tiền chỉ hiển thị tổng tiền sạch và mở AmountCalculatorDock khi chạm, kèm +5k/+10k/+20k/+50k/+100k) + "+ Thêm khoản nữa" + chọn thành viên chia đều / tùy chỉnh + Web Push gộp theo người nợ
-      │   └── expense-detail-modal.tsx  # Chi tiết khoản chi: Trả ngay lẻ / Duyệt / Hoàn tác, xóa cứng/mềm + Nhật ký minh bạch
+      │   ├── expense-sheet.tsx         # Sheet ghi 1 hoặc nhiều khoản chi (chống bấm đúp `submitInFlightRef`, 15s timeout qua `submitExpenseBatch`, nút `"Lưu nháp trên máy"` khi `!isOnline`, tách dòng Tên khoản chi + 4 Danh mục [mặc định Chi tiêu khác] + AmountCalculatorDock + +5k/+10k/+20k/+50k/+100k)
+      │   └── expense-detail-modal.tsx  # Chi tiết khoản chi: Trả ngay lẻ / Duyệt / Hoàn tác, xóa cứng/mềm (tự khóa khi `!isOnline` kèm thông báo) + Nhật ký minh bạch
       ├── payment/
-      │   ├── payment-sheet.tsx         # Hỗ trợ lẻ & gộp nhiều khoản (splits: PaySplitItem[]); 4 tab Ngân hàng / MoMo / ZaloPay / Tiền mặt
+      │   ├── payment-sheet.tsx         # Hỗ trợ lẻ & gộp nhiều khoản (`submitInFlightRef` lock + khóa xác nhận khi `!isOnline`); 4 tab Ngân hàng / MoMo / ZaloPay / Tiền mặt
       │   ├── qr-info-card.tsx          # Toggle Xem/Ẩn QR + fallback QRCodeCanvas + copy từng dòng
       │   └── bank-app-grid.tsx         # Grid 12 app ngân hàng
       └── room/
           ├── cycle-switcher-sheet.tsx  # Bottom Sheet (z-50) danh sách settlement_cycles (Sky-Ocean Blue kỳ đang chọn, badge "Hiện tại", chấm cam kỳ cũ còn nợ)
           ├── category-detail-sheet.tsx # Liquid Glass Bottom Sheet chi tiết từng khoản thuộc nhóm chi tiêu (dùng usePagination + LoadMoreButton + mở ExpenseDetailModal)
           └── settings/
-              ├── room-settings-view.tsx # Cài đặt phòng (tiêu đề gọn "Cài đặt phòng", đã gỡ thẻ chuyển phòng trùng): mã mời, thành viên, hồ sơ nhận tiền, thông báo đẩy, "Rời phòng này" & "Đăng xuất"
-              ├── room-invite-card.tsx
+              ├── room-settings-view.tsx # Cài đặt phòng (tiêu đề gọn "Cài đặt phòng", khóa "Rời phòng này" khi `!isOnline`): mã mời, thành viên, hồ sơ nhận tiền, thông báo đẩy, "Rời phòng này" & "Đăng xuất"
+              ├── room-invite-card.tsx   # Đổi tên phòng (`renameInFlightRef` + timeout 15s + khóa khi `!isOnline`) & chia sẻ mã mời
               ├── room-members-card.tsx
-              ├── profile-settings-form.tsx
-              ├── push-settings-card.tsx
-              └── leave-room-modal.tsx
+              ├── profile-settings-form.tsx # Cập nhật hồ sơ & STK (`inFlightRef` + timeout 15s + khóa khi `!isOnline`)
+              ├── push-settings-card.tsx # Bật/tắt & test Web Push (khóa khi `!isOnline`)
+              └── leave-room-modal.tsx   # Rời phòng (`inFlightRef` + timeout 15s + khóa khi `!isOnline`)
 ```
 
 ---
 
 ## 3. Hệ thống giao diện & Bảng màu Fintech Liquid Glass
-1. **Header dùng chung trên mọi tab (`src/components/room-top-header.tsx`, `src/app/room/[roomId]/layout.tsx`):**
-   - `RoomTopHeader` đặt trực tiếp bên trong `RoomDataProvider` ở `layout.tsx` (`relative z-40 px-4 pt-5 pb-2`): bên trái là nút chuyển phòng (`{room.name}` + badge số phòng + `⌄` + `{activeMemberCount} thành viên • Sổ trọ trực tuyến`), bên phải là pill chuyển kỳ tháng (`Tháng MM/YYYY` + chấm cam kỳ cũ còn tồn + `⌄`, tự ẩn khi ở `/settings`).
+1. **Header dùng chung trên mọi tab (`src/components/room-top-header.tsx`, `src/components/offline-banner.tsx`, `src/app/room/[roomId]/layout.tsx`):**
+   - `RoomTopHeader` đặt trực tiếp bên trong `RoomDataProvider` ở `layout.tsx` (`relative z-40 px-4 pt-5 pb-2`): bên trái là nút chuyển phòng (`{room.name}` + badge số phòng + `⌄` + `{activeMemberCount} thành viên • Sổ trọ trực tuyến`), bên phải gồm pill chuyển kỳ tháng (`Tháng MM/YYYY` + chấm cam kỳ cũ còn tồn + `⌄`, tự ẩn khi ở `/settings`) và nút tròn bật/tắt nhạc nền 1 chạm (`w-9 h-9 rounded-full`, `VolumeX` xám khi tắt / `Volume2` xanh dương `bg-blue-500/12 ring-blue-500/30 text-blue-600` khi bật).
+   - Ngay dưới `RoomTopHeader` là `<OfflineBanner />` hiển thị khi mất mạng và toast 2 giây khi kết nối lại.
    - Bấm tên phòng mở `RoomSwitcherSheet` (`z-50`, có nút `"+ Tạo hoặc tham gia phòng mới"` dẫn sang `/onboarding`); bấm pill tháng mở `CycleSwitcherSheet` (`z-50`).
    - Cả 4 route con dùng `pt-2`; Sổ chợ, Chốt sổ và Thống kê không có `<header>` tiêu đề phụ riêng, còn Cài đặt phòng giữ tiêu đề gọn `"Cài đặt phòng"` ngay trên `RoomInviteCard`.
 2. **Bảng màu CTA đồng bộ thuần Sky / Ocean Blue & Teal-Emerald (Không dùng `violet`, `purple`, `indigo`, hoặc nút đen `bg-slate-900`):**
    - **Sky / Ocean Blue (`from-sky-500 to-blue-600` & `from-sky-500 via-blue-600 to-blue-700`):**
-     - `from-sky-500 to-blue-600`: `"Trả gộp ngay →"`, `"Về {openCycleLabel}"`, `"Xem ngay"`, `"Xóa bộ lọc"`, `"Tạo hoặc tham gia phòng mới"`, `"Xác nhận hoàn tác"`, ô tháng đang chọn trong `MonthPicker`, thẻ kỳ đang chọn trong `CycleSwitcherSheet`, icon phòng đang chọn trong `RoomSwitcherSheet`, chip người ứng tiền & nút về kỳ đang mở trong `ExpenseSheet`.
+     - `from-sky-500 to-blue-600`: `"Trả gộp ngay →"`, `"Về {openCycleLabel}"`, `"Xem ngay"`, `"Xóa bộ lọc"`, `"Gửi ngay"`, `"Tạo hoặc tham gia phòng mới"`, `"Xác nhận hoàn tác"`, ô tháng đang chọn trong `MonthPicker`, thẻ kỳ đang chọn trong `CycleSwitcherSheet`, icon phòng đang chọn trong `RoomSwitcherSheet`, chip người ứng tiền & nút về kỳ đang mở trong `ExpenseSheet`.
      - `from-sky-500 via-blue-600 to-blue-700`: các CTA chính (`+ Thêm chi tiêu`, `Thanh toán gộp`, Tab Segmented Control, `Trả ngay`, `Lưu ảnh QR`, `Lưu khoản chi`).
    - **Teal-Emerald (`from-teal-600 to-emerald-600`):** `"Duyệt ngay →"` ở Sổ chợ, `"Xác nhận đã nhận"` (duyệt gộp & duyệt trực tiếp trên `CollectTab` và `ExpenseDetailModal`).
    - **Chip lọc (`SearchFilterBar`):** dải cuộn ngang dùng `-mx-1 -my-1 px-1 py-1.5` kèm `ring-1 ring-inset` để không bị cắt lẹm viền/bóng; active `bg-blue-600 text-white`, inactive `bg-white/85 text-slate-600`.
@@ -158,18 +167,30 @@ src/
    - **RPC `update_split_payment_status`:** cấm thao tác split của `paid_by`; khi `'confirm'` luôn điền `paid_at = COALESCE(paid_at, now())` cùng `confirmed_at = now()`; chỉ ghi audit log (`action = 'update'`, `event = 'reset_confirmed'`, `amount`, `target_member_id`, `target_name`) khi `paid_by` hoàn tác `'confirmed'` → `'unpaid'` và gửi Web Push hoàn tác thanh toán.
    - **RPC `soft_delete_expense(p_expense_id UUID)`:** chỉ `paid_by` hoặc `admin` được xóa trong kỳ `'open'` khi chưa có thành viên khác `'claimed'`/`'confirmed'`; tự động xóa cứng nếu tạo `< 10 phút`, ngược lại xóa mềm (`deleted_at = now()`) + ghi `'delete'` vào `expense_audit_logs`.
    - **UI `ExpenseDetailModal` & `useExpenseDetail`:** dùng chung tại Sổ chợ, Chốt sổ và Thống kê (`CategoryDetailSheet`); tự reload `fetchExpenseAuditLogs` ngay sau khi `handleSplitAction` thành công để log hoàn tác (kèm chấm `bg-rose-500`) hiển thị tức thì.
-2. **Realtime 2 lớp (`src/hooks/use-room-realtime.ts`):**
+2. **Xử lý Mất mạng & Mạng yếu (`useNetworkStatus`, `OfflineBanner`, `src/lib/offline.ts`, `public/sw.js`):**
+   - **Nguyên tắc đối soát nhóm:** Không tự động ghi giao dịch tài chính ngầm lúc mất mạng để tránh xung đột số dư.
+   - **Network Status Guard:** `useNetworkStatus` theo dõi `navigator.onLine` + sự kiện `online` / `offline`, tự động gọi `refreshRoomData()` khi chuyển từ `offline` → `online`, hiện `<OfflineBanner />` (`"Đang ngoại tuyến • Chỉ xem được dữ liệu gần nhất"`) và toast `"Đã kết nối lại mạng"` (`2s`). Toàn bộ nút ghi/xác nhận/hoàn tác/xóa/rời phòng đều `disabled` khi `!isOnline`.
+   - **Double-Submit Lock & Timeout 15 giây:** Mọi form/action gọi RPC (`RoomDataProvider`, `ExpenseSheet`, `PaymentSheet`, `SettleView`, `useExpenseDetail`, `ProfileSettingsForm`, `LeaveRoomModal`, `RoomInviteCard`) khóa đồng bộ ngay đầu hàm bằng `useRef(false)` trước `setState` và bọc RPC trong `withRpcTimeout(..., 15_000)`. Nếu quá 15s, tự nhả loading, báo `"Mạng yếu hoặc phản hồi chậm. Vui lòng kiểm tra lại Sổ chợ trước khi thử lại để tránh ghi trùng."` và gọi `refreshRoomData()` đối chiếu dữ liệu thật trên server.
+   - **Offline Read Cache (`room_cache_${roomId}`):** Mỗi lần tải/đồng bộ thành công trong `RoomDataProvider`, lưu bản sao đọc nhanh (`room`, `members`, `cycles`, `expenses`, `expensesByCycleId`) vào `localStorage` để mở xem bình thường khi mất mạng hoặc fetch lỗi.
+   - **Offline Draft Queue (`room_offline_drafts_${roomId}`):** Khi `!isOnline` trong `ExpenseSheet`, nút chính đổi sang `"Lưu nháp trên máy"`. Khi có mạng lại, `RoomDashboard` hiển thị thẻ nhắc `"Bạn có X khoản nháp chưa gửi • Gửi ngay"` (dùng chung `submitExpenseBatch` với timeout 15s) và chỉ xóa nháp sau khi gửi thành công.
+   - **Service Worker (`public/sw.js`):** Giữ nguyên Web Push (`push` + `notificationclick`), đồng thời cache app shell/icons/manifest (`sotro-shell-v1`, Cache-first cho static assets và Network-first có fallback cho navigation) để mở PWA từ màn hình chính lúc sóng yếu không bị màn hình trắng.
+3. **Trình phát nhạc nền 1 chạm (`src/components/music-provider.tsx`, `src/components/room-top-header.tsx`, `public/music/`):**
+   - Phát trực tiếp qua `HTMLAudioElement` trỏ tới `/music/ambient.mp3` (`loop = true`, `preload = 'auto'`), bọc trong `src/app/room/[roomId]/layout.tsx` để giữ nhạc liên tục qua cả 4 tab.
+   - Fade-in mượt `0 → 0.35` trong ~`350ms` khi bật và fade-out `→ 0` trong ~`250ms` trước khi `audio.pause()` khi tắt; lưu `localStorage` (`"sotro_ambient_music_enabled"`, mặc định `false`) qua `useSyncExternalStore`.
+   - Khi `isEnabled === true` lúc tải trang nhưng bị chặn autoplay (`NotAllowedError` trên iOS Safari/browser), giữ trạng thái bật và tự gắn listener 1 lần (`pointerdown` / `keydown`) để kích hoạt phát ở lần chạm đầu tiên; tích hợp `navigator.mediaSession` (`title: "Nhạc nền Sổ Trọ"`, hỗ trợ nút `play`/`pause`).
+   - Khi chưa có file `public/music/ambient.mp3`, mọi lỗi `audio.onerror` và `audio.play().catch(...)` được xử lý an toàn không gây crash hay Unhandled Rejection và tự đưa nút về trạng thái tắt; `src/proxy.ts` loại trừ `music/` và file âm thanh khỏi auth middleware.
+4. **Realtime 2 lớp (`src/hooks/use-room-realtime.ts`):**
    - Luôn gọi `getSession()` + `setAuth(session.access_token)` trước khi subscribe `room-sync-${roomId}` (`broadcast` `room_sync` + `postgres_changes`).
-3. **Tự động chuyển tháng VN (`UTC+7`), Dọn rác 30 ngày & Chuyển kỳ xem lại (`src/lib/date.ts`, `ensure_current_month_cycle`, `CycleSwitcherSheet`):**
+5. **Tự động chuyển tháng VN (`UTC+7`), Dọn rác 30 ngày & Chuyển kỳ xem lại (`src/lib/date.ts`, `ensure_current_month_cycle`, `CycleSwitcherSheet`):**
    - `ensure_current_month_cycle` chỉ tự rollover khi tháng VN thực tế mới hơn kỳ đang mở, đồng thời xóa vĩnh viễn các khoản đã xóa mềm `> 30 ngày`; `RoomDataProvider` giữ `selectedCycleId` đồng bộ mọi tab.
-4. **Phân trang & Daily Accordion dùng chung (`usePagination`, `useDailyAccordion`, `DailyGroupSection`, `SearchFilterBar`, `LoadMoreButton`):**
+6. **Phân trang & Daily Accordion dùng chung (`usePagination`, `useDailyAccordion`, `DailyGroupSection`, `SearchFilterBar`, `LoadMoreButton`):**
    - **Sổ chợ & Chốt sổ -> Đã xong:** lọc/tìm & phân trang 15 mục/lượt **trước** khi gọi `groupItemsByVNDay` (UTC+7); mặc định mở 3 ngày gần nhất và thu gọn từ ngày thứ 4 (tự mở khi đang tìm kiếm).
    - **Chốt sổ (`Cần trả` & `Chờ thu`):** thu gọn tối đa 5 khoản mỗi thẻ đối tác qua `GroupOverflowFooter` (vẫn tính tổng & chọn gộp 100%).
-5. **Cô lập phiên đăng nhập & Cache:**
+7. **Cô lập phiên đăng nhập & Cache:**
    - `<RoomDataProvider key={`${roomId}:${user.id}`}>`, hard navigation khi login/logout, `src/proxy.ts` copy cookies khi redirect và dọn cookie `sb-*` khi token chết.
-6. **Phân loại nhóm chi tiêu, VietQR/MoMo/ZaloPay, Thanh toán gộp & Web Push:**
+8. **Phân loại nhóm chi tiêu, VietQR/MoMo/ZaloPay, Thanh toán gộp & Web Push:**
    - `src/lib/categories.ts`, MoMo BIN `971025`, ZaloPay BIN `971101`, nhập nhiều món & duyệt/trả gộp 1 Push theo người.
-7. **Hạ tầng Vercel & Safe-Area iOS:**
+9. **Hạ tầng Vercel & Safe-Area iOS:**
    - `vercel.json` (`sin1`, cron `/api/keep-alive`), `.app-backdrop` fixed full-viewport, `viewportFit: "cover"`.
 
 ---
@@ -182,7 +203,8 @@ src/
   - Mọi xử lý múi giờ Việt Nam (`UTC+7`) đặt trong `src/lib/date.ts`.
   - Mọi định dạng tiền tệ, tên hiển thị (`formatMemberName`), nhãn phương thức (`PAYMENT_METHOD_LABELS`) đặt trong `src/lib/format.ts`.
   - Mọi tính toán số dư, công nợ, thống kê và tác động cá nhân (`getExpensePersonalImpact`) đặt thành pure function trong `src/lib/finance.ts`.
+  - Mọi helper timeout RPC / cache / nháp offline đặt trong `src/lib/offline.ts`, gửi chi tiêu dùng chung qua `src/lib/expense-submit.ts`.
 - **Thêm UI / tab / modal mới:**
-  - Tái sử dụng UI primitives trong `src/components/ui/` (`SearchFilterBar`, `DailyGroupSection`, `LoadMoreButton`, `MonthPicker`) và custom hooks trong `src/hooks/` (`usePagination`, `useDailyAccordion`, `useExpenseDetail`, `useCopyFeedback`, `useIsClient`, `usePushNotifications`, `useRoomRealtime`).
+  - Tái sử dụng UI primitives trong `src/components/ui/` (`SearchFilterBar`, `DailyGroupSection`, `LoadMoreButton`, `MonthPicker`) và custom hooks trong `src/hooks/` (`usePagination`, `useDailyAccordion`, `useExpenseDetail`, `useCopyFeedback`, `useIsClient`, `useNetworkStatus`, `usePushNotifications`, `useRoomRealtime`).
   - Sub-components riêng theo từng route đặt gọn trong `src/app/room/[roomId]/.../_components/`, mỗi file đảm nhận 1 trách nhiệm rõ ràng và tránh `ref.current` trong render hoặc `setState` đồng bộ trong `useEffect`.
 - **Sau khi hoàn tất thay đổi:** Chạy `npx next typegen && npx tsc --noEmit && npm run lint && npm run build`, đảm bảo exit code 0 rồi cập nhật lại `AGENTS.md`.

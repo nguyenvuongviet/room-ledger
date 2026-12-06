@@ -1,3 +1,5 @@
+import { MusicProvider } from "@/components/music-provider";
+import { OfflineBanner } from "@/components/offline-banner";
 import { RoomBottomNav } from "@/components/room-bottom-nav";
 import { RoomDataProvider } from "@/components/room-data-provider";
 import { RoomTopHeader } from "@/components/room-top-header";
@@ -77,13 +79,16 @@ async function RoomLayoutGuard({ children, params }: RoomLayoutProps) {
         monthlyTotalsByKey: snapshot.monthlyTotalsByKey,
       }}
     >
-      <div className="relative min-h-dvh">
-        <main className="pb-32 pt-[env(safe-area-inset-top)]">
-          <RoomTopHeader />
-          {children}
-        </main>
-        <RoomBottomNav roomId={roomId} />
-      </div>
+      <MusicProvider>
+        <div className="relative min-h-dvh">
+          <main className="pb-32 pt-[env(safe-area-inset-top)]">
+            <RoomTopHeader />
+            <OfflineBanner />
+            {children}
+          </main>
+          <RoomBottomNav roomId={roomId} />
+        </div>
+      </MusicProvider>
     </RoomDataProvider>
   );
 }

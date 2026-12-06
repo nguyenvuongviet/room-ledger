@@ -7,6 +7,7 @@ import {
   getExpenseGroupById,
 } from "@/lib/categories";
 import { formatMonthLabelPadded, parseCycleYearMonth } from "@/lib/date";
+import { submitExpenseBatch } from "@/lib/expense-submit";
 import { splitAmountEqually } from "@/lib/finance";
 import {
   appendCalculatorOperator,
@@ -18,14 +19,13 @@ import {
   hasAmountExpression,
   parseDigits,
 } from "@/lib/format";
-import { triggerPushNotification } from "@/lib/push-client";
-import { createClient } from "@/lib/supabase/client";
-import { createExpenseWithSplits } from "@/lib/supabase/room-service";
+import { addOfflineExpenseDraft } from "@/lib/offline";
 import type { ExpenseGroupId } from "@/types";
 import {
   Check,
   Loader2,
   Plus,
+  Save,
   SlidersHorizontal,
   Tag,
   Users,
@@ -84,6 +84,7 @@ function ExpenseSheetContent({ onClose }: { onClose: () => void }) {
     openCycle,
     selectedCycleLabel,
     isViewingPastCycle,
+    isOnline,
     selectCycle,
     refreshRoomData,
     notifyRoomUpdated,
@@ -98,6 +99,7 @@ function ExpenseSheetContent({ onClose }: { onClose: () => void }) {
 
   const itemCounterRef = useRef(1);
   const titleInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const submitInFlightRef = useRef(false);
 
   const [items, setItems] = useState<DraftExpenseItem[]>(() => [
     {
@@ -344,139 +346,60 @@ function ExpenseSheetContent({ onClose }: { onClose: () => void }) {
 
   async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!canSubmit) return;
+    if (submitInFlightRef.current || !canSubmit) return;
+    submitInFlightRef.current = true;
+
+    if (!isOnline) {
+      addOfflineExpenseDraft({
+        roomId,
+        paidBy,
+        splitMode: effectiveSplitMode,
+        selectedIds: [...selectedIds],
+        customAmounts: { ...customAmounts },
+        items: validItems.map((item) => ({
+          title: item.cleanTitle,
+          amount: Math.round(item.amount),
+          groupId: item.groupId,
+        })),
+      });
+      submitInFlightRef.current = false;
+      onClose();
+      return;
+    }
 
     setError(null);
     setSubmitting(true);
 
     try {
-      const supabase = createClient();
       const payerName =
         activeMembers.find((m) => m.id === paidBy)?.display_name ??
         currentMember.display_name;
 
-      const settled = await Promise.allSettled(
-        validItems.map(async (item) => {
-          const splitsMap =
-            effectiveSplitMode === "custom"
-              ? customAmounts
-              : splitAmountEqually(item.amount, selectedIds);
+      const result = await submitExpenseBatch({
+        roomId,
+        paidBy,
+        currentMemberId,
+        currentMemberName: currentMember.display_name,
+        payerName,
+        items: validItems.map((item) => ({
+          title: item.cleanTitle,
+          amount: Math.round(item.amount),
+          groupId: item.groupId,
+        })),
+        selectedIds,
+        splitMode: effectiveSplitMode,
+        customAmounts,
+      });
 
-          const pSplits = selectedIds.map((memberId) => ({
-            member_id: memberId,
-            amount: Math.round(splitsMap[memberId] ?? 0),
-          }));
-
-          const { error: rpcError } = await createExpenseWithSplits(supabase, {
-            roomId,
-            paidBy,
-            title: item.cleanTitle,
-            totalAmount: Math.round(item.amount),
-            splits: pSplits,
-            category: item.groupId,
-          });
-
-          if (rpcError) {
-            throw new Error(rpcError);
-          }
-
-          return {
-            title: item.cleanTitle,
-            amount: Math.round(item.amount),
-            pSplits,
-          };
-        }),
-      );
-
-      const succeededItems: Array<{
-        title: string;
-        amount: number;
-        pSplits: Array<{ member_id: string; amount: number }>;
-      }> = [];
-      let firstError: string | null = null;
-
-      for (const res of settled) {
-        if (res.status === "fulfilled") {
-          succeededItems.push(res.value);
-        } else if (!firstError) {
-          firstError =
-            res.reason instanceof Error
-              ? res.reason.message
-              : "Không thể lưu khoản chi.";
-        }
-      }
-
-      if (succeededItems.length === 0) {
-        setError(firstError || "Không thể lưu khoản chi. Vui lòng thử lại.");
+      if (result.timedOut) {
+        setError(result.error);
+        void refreshRoomData();
         return;
       }
 
-      // Accumulate total owed per debtor across all succeeded items -> 1 push per person
-      const totalOwedByMember = new Map<string, number>();
-      let totalSuccessAmount = 0;
-
-      for (const saved of succeededItems) {
-        totalSuccessAmount += saved.amount;
-        for (const s of saved.pSplits) {
-          if (
-            s.amount > 0 &&
-            s.member_id !== paidBy &&
-            s.member_id !== currentMemberId
-          ) {
-            totalOwedByMember.set(
-              s.member_id,
-              (totalOwedByMember.get(s.member_id) ?? 0) + s.amount,
-            );
-          }
-        }
-      }
-
-      const itemCount = succeededItems.length;
-      const previewTitles =
-        itemCount <= 3
-          ? succeededItems.map((i) => i.title).join(", ")
-          : `${succeededItems
-              .slice(0, 2)
-              .map((i) => i.title)
-              .join(", ")} +${itemCount - 2} món`;
-
-      for (const [debtorId, totalOwed] of totalOwedByMember.entries()) {
-        if (itemCount === 1) {
-          triggerPushNotification({
-            roomId,
-            targetMemberIds: [debtorId],
-            title: `${payerName} vừa ghi khoản chi mới`,
-            body: `${succeededItems[0].title} • Phần bạn cần trả: ${formatVND(totalOwed)}`,
-            url: `/room/${roomId}`,
-            tag: `expense-new-${roomId}`,
-          });
-        } else {
-          triggerPushNotification({
-            roomId,
-            targetMemberIds: [debtorId],
-            title: `${payerName} vừa thêm ${itemCount} khoản chi mới`,
-            body: `${previewTitles} • Tổng phần bạn cần trả: ${formatVND(totalOwed)}`,
-            url: `/room/${roomId}/settle?tab=pay`,
-            tag: `expense-batch-${roomId}`,
-          });
-        }
-      }
-
-      if (paidBy !== currentMemberId) {
-        triggerPushNotification({
-          roomId,
-          targetMemberIds: [paidBy],
-          title:
-            itemCount === 1
-              ? `${currentMember.display_name} vừa ghi hộ khoản bạn đã ứng`
-              : `${currentMember.display_name} vừa ghi hộ ${itemCount} khoản bạn đã ứng`,
-          body:
-            itemCount === 1
-              ? `${succeededItems[0].title} (${formatVND(totalSuccessAmount)}) — Đã thêm vào sổ phòng`
-              : `${previewTitles} (${formatVND(totalSuccessAmount)}) — Đã thêm vào sổ phòng`,
-          url: `/room/${roomId}`,
-          tag: `expense-payer-${roomId}`,
-        });
+      if (result.succeededCount === 0) {
+        setError(result.error || "Không thể lưu khoản chi. Vui lòng thử lại.");
+        return;
       }
 
       if (isViewingPastCycle && openCycle) {
@@ -485,11 +408,8 @@ function ExpenseSheetContent({ onClose }: { onClose: () => void }) {
       await refreshRoomData();
       notifyRoomUpdated("expense_created");
 
-      const failedCount = validItems.length - succeededItems.length;
-      if (failedCount > 0) {
-        setError(
-          `Đã lưu ${succeededItems.length}/${validItems.length} khoản. Có ${failedCount} khoản bị lỗi.`,
-        );
+      if (result.failedCount > 0 && result.error) {
+        setError(result.error);
         return;
       }
 
@@ -497,6 +417,7 @@ function ExpenseSheetContent({ onClose }: { onClose: () => void }) {
     } catch {
       setError("Có lỗi kết nối xảy ra. Vui lòng thử lại.");
     } finally {
+      submitInFlightRef.current = false;
       setSubmitting(false);
     }
   }
@@ -961,15 +882,26 @@ function ExpenseSheetContent({ onClose }: { onClose: () => void }) {
             type="submit"
             disabled={!canSubmit}
             className={`flex w-full items-center justify-center gap-2 rounded-2xl px-4 py-3.5 text-sm font-semibold transition-all duration-200 active:scale-[0.98] ${
-              canSubmit
-                ? "bg-linear-to-r from-sky-500 via-blue-600 to-blue-700 text-white shadow-lg shadow-blue-600/25 ring-1 ring-inset ring-white/25 hover:brightness-105"
-                : "cursor-not-allowed bg-slate-200 text-slate-400 shadow-none"
+              !canSubmit
+                ? "cursor-not-allowed bg-slate-200 text-slate-400 shadow-none"
+                : !isOnline
+                  ? "bg-amber-500 text-white shadow-lg shadow-amber-500/25 ring-1 ring-inset ring-white/25 hover:bg-amber-600"
+                  : "bg-linear-to-r from-sky-500 via-blue-600 to-blue-700 text-white shadow-lg shadow-blue-600/25 ring-1 ring-inset ring-white/25 hover:brightness-105"
             }`}
           >
             {submitting ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" />
                 Đang lưu...
+              </>
+            ) : !isOnline ? (
+              <>
+                <Save className="h-4 w-4" />
+                <span>
+                  {validItems.length > 0
+                    ? `Lưu nháp trên máy • ${formatVND(totalBatchAmount)}`
+                    : "Lưu nháp trên máy"}
+                </span>
               </>
             ) : validItems.length === 0 ? (
               "Lưu khoản chi"

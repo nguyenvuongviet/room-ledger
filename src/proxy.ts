@@ -152,6 +152,6 @@ export const config = {
      * - favicon.ico, sw.js, manifest.webmanifest
      * - common static image/font assets
      */
-    "/((?!api/|_next/static|_next/image|favicon\\.ico|sw\\.js|manifest\\.webmanifest|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|woff2?)$).*)",
+    "/((?!api/|music/|_next/static|_next/image|favicon\\.ico|sw\\.js|manifest\\.webmanifest|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|woff2?|mp3|ogg|wav|m4a)$).*)",
   ],
 };

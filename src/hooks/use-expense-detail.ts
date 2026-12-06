@@ -8,7 +8,7 @@ import type {
   ExpenseSplit,
   PaymentMethod,
 } from "@/types";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 interface UseExpenseDetailParams {
   expenses: ExpenseItem[];
@@ -44,6 +44,8 @@ export function useExpenseDetail({
     splitId: string;
     type: "confirm" | "reset";
   } | null>(null);
+  const deleteInFlightRef = useRef(false);
+  const splitActionInFlightRef = useRef(false);
 
   const activeSelectedExpense = useMemo(() => {
     if (!selectedExpense) return null;
@@ -94,40 +96,49 @@ export function useExpenseDetail({
   }
 
   async function handleSoftDelete(expenseId: string) {
-    if (deletingId) return;
+    if (deleteInFlightRef.current || deletingId) return;
+    deleteInFlightRef.current = true;
     setDeleteError(null);
     setDeletingId(expenseId);
 
-    const { error } = await optimisticDeleteExpense(expenseId);
-    setDeletingId(null);
+    try {
+      const { error } = await optimisticDeleteExpense(expenseId);
+      if (error) {
+        setDeleteError(error);
+        return;
+      }
 
-    if (error) {
-      setDeleteError(error);
-      return;
+      setSelectedExpense(null);
+    } finally {
+      deleteInFlightRef.current = false;
+      setDeletingId(null);
     }
-
-    setSelectedExpense(null);
   }
 
   async function handleSplitAction(
     split: ExpenseSplit,
     action: "confirm" | "reset",
   ): Promise<string | null> {
-    if (busySplitAction !== null) return null;
+    if (splitActionInFlightRef.current || busySplitAction !== null) return null;
+    splitActionInFlightRef.current = true;
     setBusySplitAction({ splitId: split.id, type: action });
-    const targetExpenseId = split.expense_id;
-    const { error } = await optimisticUpdateSplitStatus(
-      split.id,
-      action,
-      action === "reset" ? null : (split.payment_method ?? "cash"),
-    );
-    if (!error) {
-      const supabase = createClient();
-      const logs = await fetchExpenseAuditLogs(supabase, targetExpenseId);
-      setLogsState({ expenseId: targetExpenseId, logs });
+    try {
+      const targetExpenseId = split.expense_id;
+      const { error } = await optimisticUpdateSplitStatus(
+        split.id,
+        action,
+        action === "reset" ? null : (split.payment_method ?? "cash"),
+      );
+      if (!error) {
+        const supabase = createClient();
+        const logs = await fetchExpenseAuditLogs(supabase, targetExpenseId);
+        setLogsState({ expenseId: targetExpenseId, logs });
+      }
+      return error;
+    } finally {
+      splitActionInFlightRef.current = false;
+      setBusySplitAction(null);
     }
-    setBusySplitAction(null);
-    return error;
   }
 
   return {

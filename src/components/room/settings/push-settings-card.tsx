@@ -1,9 +1,11 @@
 "use client";
 
+import { useRoomData } from "@/components/room-data-provider";
 import { usePushNotifications } from "@/hooks/use-push-notifications";
 import { Bell, Send } from "lucide-react";
 
 export function PushSettingsCard() {
+  const { isOnline } = useRoomData();
   const {
     pushEnabled,
     pushSupported,
@@ -37,7 +39,7 @@ export function PushSettingsCard() {
           type="button"
           role="switch"
           aria-checked={pushEnabled}
-          disabled={pushLoading || !pushSupported || iosNeedsInstall}
+          disabled={pushLoading || !pushSupported || iosNeedsInstall || !isOnline}
           onClick={togglePush}
           className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
             pushEnabled ? "bg-[#007AFF]" : "bg-slate-300"
@@ -84,8 +86,9 @@ export function PushSettingsCard() {
         <div className="mt-3 flex items-center gap-2">
           <button
             type="button"
+            disabled={!isOnline}
             onClick={sendTestPush}
-            className="flex flex-1 items-center justify-center gap-1.5 rounded-2xl border border-sky-200/80 bg-sky-50/90 px-3.5 py-2.5 text-xs font-semibold text-[#0066D6] transition-all duration-200 hover:bg-sky-100/90 active:scale-[0.97]"
+            className="flex flex-1 items-center justify-center gap-1.5 rounded-2xl border border-sky-200/80 bg-sky-50/90 px-3.5 py-2.5 text-xs font-semibold text-[#0066D6] transition-all duration-200 hover:bg-sky-100/90 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Send className="h-3.5 w-3.5" />
             <span>{pushTestStatus || "Gửi thử thông báo ngay"}</span>

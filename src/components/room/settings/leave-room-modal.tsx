@@ -1,12 +1,18 @@
 "use client";
 
+import { useRoomData } from "@/components/room-data-provider";
 import { clearLastRoomCookie } from "@/lib/cookies";
 import { formatVND } from "@/lib/format";
+import {
+  RPC_TIMEOUT_MESSAGE,
+  isRpcTimeoutError,
+  withRpcTimeout,
+} from "@/lib/offline";
 import { createClient } from "@/lib/supabase/client";
 import { leaveRoomById } from "@/lib/supabase/room-service";
 import { AlertTriangle, Loader2, X } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 interface LeaveRoomModalProps {
   open: boolean;
@@ -30,20 +36,27 @@ export function LeaveRoomModal({
   onClose,
 }: LeaveRoomModalProps) {
   const router = useRouter();
+  const { isOnline, refreshRoomData } = useRoomData();
   const [leaving, setLeaving] = useState(false);
   const [leaveError, setLeaveError] = useState<string | null>(null);
+  const inFlightRef = useRef(false);
 
   if (!open) return null;
 
   const hasUnsettled = unsettledToPay > 0 || unsettledToCollect > 0;
 
   async function handleLeaveRoom() {
-    if (leaving) return;
+    if (inFlightRef.current || leaving) return;
+    if (!isOnline) {
+      setLeaveError("Đang ngoại tuyến — cần có mạng để rời phòng.");
+      return;
+    }
+    inFlightRef.current = true;
     setLeaveError(null);
     setLeaving(true);
     try {
       const supabase = createClient();
-      const { error } = await leaveRoomById(supabase, roomId);
+      const { error } = await withRpcTimeout(leaveRoomById(supabase, roomId));
 
       if (error) {
         setLeaveError(error);
@@ -54,9 +67,15 @@ export function LeaveRoomModal({
       clearLastRoomCookie();
       router.push("/");
       router.refresh();
-    } catch {
-      setLeaveError("Có lỗi kết nối xảy ra.");
+    } catch (err) {
+      if (isRpcTimeoutError(err)) {
+        setLeaveError(RPC_TIMEOUT_MESSAGE);
+        void refreshRoomData();
+      } else {
+        setLeaveError("Có lỗi kết nối xảy ra.");
+      }
     } finally {
+      inFlightRef.current = false;
       setLeaving(false);
     }
   }
@@ -128,9 +147,9 @@ export function LeaveRoomModal({
           </button>
           <button
             type="button"
-            disabled={leaving}
+            disabled={leaving || !isOnline}
             onClick={handleLeaveRoom}
-            className="flex flex-1 items-center justify-center gap-1.5 rounded-2xl bg-rose-600 py-3 text-sm font-semibold text-white shadow-md shadow-rose-600/20 transition-all hover:bg-rose-700 active:scale-[0.97] disabled:opacity-60"
+            className="flex flex-1 items-center justify-center gap-1.5 rounded-2xl bg-rose-600 py-3 text-sm font-semibold text-white shadow-md shadow-rose-600/20 transition-all hover:bg-rose-700 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-50"
           >
             {leaving ? (
               <>

@@ -12,7 +12,8 @@ import { DoorOpen, LogOut } from "lucide-react";
 import { useMemo, useState } from "react";
 
 export function RoomSettingsView() {
-  const { room, currentMember, expenses, notifyRoomUpdated } = useRoomData();
+  const { room, currentMember, expenses, isOnline, notifyRoomUpdated } =
+    useRoomData();
 
   const [leaveModalOpen, setLeaveModalOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
@@ -42,11 +43,13 @@ export function RoomSettingsView() {
       <div className="space-y-2.5">
         <button
           type="button"
+          disabled={!isOnline}
           onClick={() => setLeaveModalOpen(true)}
-          className="flex w-full items-center justify-center gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-600 transition-all duration-200 hover:bg-rose-100 active:scale-[0.97]"
+          title={!isOnline ? "Cần có mạng để rời phòng" : undefined}
+          className="flex w-full items-center justify-center gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-600 transition-all duration-200 hover:bg-rose-100 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-50"
         >
           <DoorOpen className="h-4 w-4" />
-          Rời phòng này
+          {isOnline ? "Rời phòng này" : "Rời phòng này (cần có mạng)"}
         </button>
 
         <button

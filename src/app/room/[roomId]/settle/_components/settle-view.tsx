@@ -14,7 +14,7 @@ import { formatVND } from "@/lib/format";
 import type { ExpenseSplit, PaySplitItem, RoomMember } from "@/types";
 import { AlertCircle } from "lucide-react";
 import { usePathname, useSearchParams } from "next/navigation";
-import { Suspense, useMemo, useState } from "react";
+import { Suspense, useMemo, useRef, useState } from "react";
 import { CollectTab, type DirectConfirmPrompt } from "./collect-tab";
 import { DoneTab } from "./done-tab";
 import { PayTab } from "./pay-tab";
@@ -42,6 +42,7 @@ function SettleViewContent() {
     pastCyclesWithMyPending,
     selectCycle,
     expenses,
+    isOnline,
     optimisticUpdateSplitStatus,
     optimisticBatchUpdateSplitStatus,
     optimisticDeleteExpense,
@@ -98,6 +99,7 @@ function SettleViewContent() {
   const [directConfirmPrompt, setDirectConfirmPrompt] =
     useState<DirectConfirmPrompt | null>(null);
   const [batchError, setBatchError] = useState<string | null>(null);
+  const actionInFlightRef = useRef(false);
 
   const memberMap = useMemo(
     () => new Map(members.map((m) => [m.id, m])),
@@ -148,29 +150,39 @@ function SettleViewContent() {
   }
 
   async function handleConfirmSingle(split: ExpenseSplit) {
-    if (isAnyActionBusy) return;
+    if (actionInFlightRef.current || isAnyActionBusy || !isOnline) return;
+    actionInFlightRef.current = true;
     setBatchError(null);
     setBusyRowAction({ splitId: split.id, type: "confirm" });
-    const { error } = await optimisticUpdateSplitStatus(
-      split.id,
-      "confirm",
-      split.payment_method ?? "cash",
-    );
-    if (error) setBatchError(error);
-    setBusyRowAction(null);
+    try {
+      const { error } = await optimisticUpdateSplitStatus(
+        split.id,
+        "confirm",
+        split.payment_method ?? "cash",
+      );
+      if (error) setBatchError(error);
+    } finally {
+      actionInFlightRef.current = false;
+      setBusyRowAction(null);
+    }
   }
 
   async function handleResetClaimed(split: ExpenseSplit) {
-    if (isAnyActionBusy) return;
+    if (actionInFlightRef.current || isAnyActionBusy || !isOnline) return;
+    actionInFlightRef.current = true;
     setBatchError(null);
     setBusyRowAction({ splitId: split.id, type: "reset" });
-    const { error } = await optimisticUpdateSplitStatus(
-      split.id,
-      "reset",
-      null,
-    );
-    if (error) setBatchError(error);
-    setBusyRowAction(null);
+    try {
+      const { error } = await optimisticUpdateSplitStatus(
+        split.id,
+        "reset",
+        null,
+      );
+      if (error) setBatchError(error);
+    } finally {
+      actionInFlightRef.current = false;
+      setBusyRowAction(null);
+    }
   }
 
   async function handleBatchConfirm(
@@ -179,22 +191,34 @@ function SettleViewContent() {
     splitIds: string[],
     fallbackMethod: "cash" | null = null,
   ) {
-    if (isAnyActionBusy || splitIds.length === 0) return;
+    if (
+      actionInFlightRef.current ||
+      isAnyActionBusy ||
+      !isOnline ||
+      splitIds.length === 0
+    ) {
+      return;
+    }
+    actionInFlightRef.current = true;
     setBatchError(null);
     setBusyGroupKey(groupKey);
 
-    const { error } = await optimisticBatchUpdateSplitStatus({
-      splitIds,
-      action: "confirm",
-      paymentMethod: fallbackMethod,
-      counterpartMemberId: debtorId,
-    });
+    try {
+      const { error } = await optimisticBatchUpdateSplitStatus({
+        splitIds,
+        action: "confirm",
+        paymentMethod: fallbackMethod,
+        counterpartMemberId: debtorId,
+      });
 
-    if (error) {
-      setBatchError(error);
+      if (error) {
+        setBatchError(error);
+      }
+    } finally {
+      actionInFlightRef.current = false;
+      setBusyGroupKey(null);
+      setDirectConfirmPrompt(null);
     }
-    setBusyGroupKey(null);
-    setDirectConfirmPrompt(null);
   }
 
   return (
@@ -327,6 +351,7 @@ function SettleViewContent() {
           memberMap={memberMap}
           deselectedIds={deselectedIds}
           groupVisibleCounts={groupVisibleCounts}
+          isOnline={isOnline}
           onToggleSplit={toggleSplitSelection}
           onUpdateGroupLimit={handleUpdateGroupLimit}
           onPaySplits={(splits, toMember) =>
@@ -344,6 +369,7 @@ function SettleViewContent() {
           busyRowAction={busyRowAction}
           busyGroupKey={busyGroupKey}
           isAnyActionBusy={isAnyActionBusy}
+          isOnline={isOnline}
           directConfirmPrompt={directConfirmPrompt}
           onSetDirectConfirmPrompt={setDirectConfirmPrompt}
           onUpdateGroupLimit={handleUpdateGroupLimit}
@@ -377,6 +403,7 @@ function SettleViewContent() {
         deletingId={deletingId}
         deleteError={deleteError}
         canDelete={!isViewingPastCycle}
+        isOnline={isOnline}
         onClose={closeExpenseDetail}
         onPaySplit={(split, payer) => {
           if (!activeSelectedExpense) return;

@@ -91,10 +91,11 @@ function PaymentSheetContent({
   toMember: RoomMember | undefined;
 }) {
   const isClient = useIsClient();
-  const { room, optimisticBatchUpdateSplitStatus } = useRoomData();
+  const { room, isOnline, optimisticBatchUpdateSplitStatus } = useRoomData();
   const hiddenQrRef = useRef<HTMLDivElement>(null);
   const preloadedBlobRef = useRef<Blob | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const submitInFlightRef = useRef(false);
 
   const [method, setMethod] = useState<PaymentUiMethod>(() =>
     getInitialPaymentMethod(toMember?.bank_bin),
@@ -310,7 +311,12 @@ function PaymentSheetContent({
   }
 
   async function handleClaimPayment(uiMethod: PaymentUiMethod) {
-    if (submitting || splits.length === 0) return;
+    if (submitInFlightRef.current || submitting || splits.length === 0) return;
+    if (!isOnline) {
+      setError("Đang ngoại tuyến — cần có mạng để báo đã thanh toán.");
+      return;
+    }
+    submitInFlightRef.current = true;
     setError(null);
     setSubmitting(true);
 
@@ -329,23 +335,26 @@ function PaymentSheetContent({
     const counterpartMemberId =
       toMember?.id ?? splits[0].expense.paid_by;
 
-    const { error: batchErr, succeededIds } =
-      await optimisticBatchUpdateSplitStatus({
-        splitIds: splits.map((s) => s.split.id),
-        action: "claim",
-        paymentMethod: dbPaymentMethod,
-        methodDisplayLabel,
-        counterpartMemberId,
-      });
+    try {
+      const { error: batchErr, succeededIds } =
+        await optimisticBatchUpdateSplitStatus({
+          splitIds: splits.map((s) => s.split.id),
+          action: "claim",
+          paymentMethod: dbPaymentMethod,
+          methodDisplayLabel,
+          counterpartMemberId,
+        });
 
-    setSubmitting(false);
+      if (batchErr && succeededIds.length === 0) {
+        setError(batchErr);
+        return;
+      }
 
-    if (batchErr && succeededIds.length === 0) {
-      setError(batchErr);
-      return;
+      onClose();
+    } finally {
+      submitInFlightRef.current = false;
+      setSubmitting(false);
     }
-
-    onClose();
   }
 
   function renderSaveQrButton() {
@@ -468,6 +477,13 @@ function PaymentSheetContent({
           <div className="mb-3 flex items-center justify-center gap-1.5 rounded-2xl bg-emerald-500/15 px-3 py-2 text-xs font-semibold text-emerald-700">
             <Check className="h-3.5 w-3.5 shrink-0" />
             <span className="truncate">{toast}</span>
+          </div>
+        )}
+
+        {!isOnline && (
+          <div className="mb-3 rounded-2xl bg-amber-500/15 px-3.5 py-2.5 text-xs font-medium text-amber-900 ring-1 ring-amber-500/30">
+            Đang ngoại tuyến — bạn vẫn xem được thông tin chuyển khoản, nhưng
+            cần có mạng để bấm xác nhận đã trả.
           </div>
         )}
 
@@ -662,9 +678,9 @@ function PaymentSheetContent({
 
                 <button
                   type="button"
-                  disabled={submitting}
+                  disabled={submitting || !isOnline}
                   onClick={() => handleClaimPayment("bank")}
-                  className="flex w-full items-center justify-center gap-2 rounded-2xl bg-linear-to-r from-emerald-500 via-teal-500 to-cyan-600 px-4 py-3 text-sm font-semibold text-white shadow-lg shadow-teal-500/25 ring-1 ring-inset ring-white/25 transition-all hover:brightness-105 active:scale-[0.98] disabled:opacity-60"
+                  className="flex w-full items-center justify-center gap-2 rounded-2xl bg-linear-to-r from-emerald-500 via-teal-500 to-cyan-600 px-4 py-3 text-sm font-semibold text-white shadow-lg shadow-teal-500/25 ring-1 ring-inset ring-white/25 transition-all hover:brightness-105 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {submitting ? (
                     <>
@@ -748,9 +764,9 @@ function PaymentSheetContent({
 
                 <button
                   type="button"
-                  disabled={submitting}
+                  disabled={submitting || !isOnline}
                   onClick={() => handleClaimPayment("momo")}
-                  className="flex w-full items-center justify-center gap-2 rounded-2xl bg-linear-to-r from-emerald-500 via-teal-500 to-cyan-600 px-4 py-3 text-sm font-semibold text-white shadow-lg shadow-teal-500/25 ring-1 ring-inset ring-white/25 transition-all hover:brightness-105 active:scale-[0.98] disabled:opacity-60"
+                  className="flex w-full items-center justify-center gap-2 rounded-2xl bg-linear-to-r from-emerald-500 via-teal-500 to-cyan-600 px-4 py-3 text-sm font-semibold text-white shadow-lg shadow-teal-500/25 ring-1 ring-inset ring-white/25 transition-all hover:brightness-105 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {submitting ? (
                     <>
@@ -833,9 +849,9 @@ function PaymentSheetContent({
 
                 <button
                   type="button"
-                  disabled={submitting}
+                  disabled={submitting || !isOnline}
                   onClick={() => handleClaimPayment("zalopay")}
-                  className="flex w-full items-center justify-center gap-2 rounded-2xl bg-linear-to-r from-emerald-500 via-teal-500 to-cyan-600 px-4 py-3 text-sm font-semibold text-white shadow-lg shadow-teal-500/25 ring-1 ring-inset ring-white/25 transition-all hover:brightness-105 active:scale-[0.98] disabled:opacity-60"
+                  className="flex w-full items-center justify-center gap-2 rounded-2xl bg-linear-to-r from-emerald-500 via-teal-500 to-cyan-600 px-4 py-3 text-sm font-semibold text-white shadow-lg shadow-teal-500/25 ring-1 ring-inset ring-white/25 transition-all hover:brightness-105 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {submitting ? (
                     <>
@@ -880,9 +896,9 @@ function PaymentSheetContent({
 
             <button
               type="button"
-              disabled={submitting}
+              disabled={submitting || !isOnline}
               onClick={() => handleClaimPayment("cash")}
-              className="flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald-500 px-4 py-3.5 text-sm font-semibold text-white shadow-lg shadow-emerald-500/25 transition-all duration-200 hover:bg-emerald-600 active:scale-[0.97] disabled:opacity-60"
+              className="flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald-500 px-4 py-3.5 text-sm font-semibold text-white shadow-lg shadow-emerald-500/25 transition-all duration-200 hover:bg-emerald-600 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-50"
             >
               {submitting ? (
                 <>

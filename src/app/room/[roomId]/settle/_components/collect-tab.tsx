@@ -28,6 +28,7 @@ interface CollectTabProps {
   busyRowAction: { splitId: string; type: "confirm" | "reset" } | null;
   busyGroupKey: string | null;
   isAnyActionBusy: boolean;
+  isOnline?: boolean;
   directConfirmPrompt: DirectConfirmPrompt | null;
   onSetDirectConfirmPrompt: (prompt: DirectConfirmPrompt | null) => void;
   onUpdateGroupLimit: (groupKey: string, nextLimit: number) => void;
@@ -53,6 +54,7 @@ export function CollectTab({
   busyRowAction,
   busyGroupKey,
   isAnyActionBusy,
+  isOnline = true,
   directConfirmPrompt,
   onSetDirectConfirmPrompt,
   onUpdateGroupLimit,
@@ -64,6 +66,11 @@ export function CollectTab({
   return (
     <>
       <div className="space-y-3">
+        {!isOnline && receivableGroups.length > 0 && (
+          <div className="rounded-2xl bg-amber-500/15 px-3.5 py-2 text-xs font-medium text-amber-900 ring-1 ring-amber-500/30">
+            Đang ngoại tuyến — cần có mạng để xác nhận đã nhận hoặc hoàn tác.
+          </div>
+        )}
         {receivableGroups.length === 0 ? (
           <div className="glass-card flex flex-col items-center px-5 py-10 text-center">
             <CheckCircle2 className="mb-2 h-7 w-7 text-teal-500" />
@@ -121,7 +128,7 @@ export function CollectTab({
                   {group.claimedSplits.length > 0 && (
                     <button
                       type="button"
-                      disabled={isAnyActionBusy}
+                      disabled={isAnyActionBusy || !isOnline}
                       onClick={() =>
                         void onBatchConfirm(
                           claimedGroupKey,
@@ -130,7 +137,7 @@ export function CollectTab({
                           null,
                         )
                       }
-                      className="flex w-full items-center justify-center gap-1.5 rounded-2xl bg-linear-to-r from-teal-600 to-emerald-600 px-4 py-2.5 text-xs font-semibold text-white shadow-md shadow-teal-600/25 ring-1 ring-inset ring-white/20 transition-all hover:from-teal-700 hover:to-emerald-700 active:scale-[0.98] disabled:opacity-60"
+                      className="flex w-full items-center justify-center gap-1.5 rounded-2xl bg-linear-to-r from-teal-600 to-emerald-600 px-4 py-2.5 text-xs font-semibold text-white shadow-md shadow-teal-600/25 ring-1 ring-inset ring-white/20 transition-all hover:from-teal-700 hover:to-emerald-700 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       {isClaimedBusy ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin text-white" />
@@ -147,7 +154,7 @@ export function CollectTab({
                   {group.unpaidSplits.length > 0 && (
                     <button
                       type="button"
-                      disabled={isAnyActionBusy}
+                      disabled={isAnyActionBusy || !isOnline}
                       onClick={() =>
                         onSetDirectConfirmPrompt({
                           debtorId: group.debtorId,
@@ -157,7 +164,7 @@ export function CollectTab({
                           label: `${group.unpaidSplits.length} khoản chưa báo trả`,
                         })
                       }
-                      className="flex w-full items-center justify-center gap-1.5 rounded-2xl bg-teal-500/12 px-4 py-2.5 text-xs font-semibold text-teal-700 ring-1 ring-teal-500/25 transition-all hover:bg-teal-500/20 active:scale-[0.98] disabled:opacity-60"
+                      className="flex w-full items-center justify-center gap-1.5 rounded-2xl bg-teal-500/12 px-4 py-2.5 text-xs font-semibold text-teal-700 ring-1 ring-teal-500/25 transition-all hover:bg-teal-500/20 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       {isUnpaidBusy ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -224,7 +231,7 @@ export function CollectTab({
                               type="button"
                               aria-label="Xác nhận đã nhận"
                               title="Đã nhận"
-                              disabled={isAnyActionBusy}
+                              disabled={isAnyActionBusy || !isOnline}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 if (isClaimed) {
@@ -253,7 +260,7 @@ export function CollectTab({
                                 type="button"
                                 aria-label="Báo chưa nhận được tiền"
                                 title="Chưa nhận"
-                                disabled={isAnyActionBusy}
+                                disabled={isAnyActionBusy || !isOnline}
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   void onResetClaimed(split);
@@ -316,7 +323,7 @@ export function CollectTab({
               </h3>
               <button
                 type="button"
-                disabled={isAnyActionBusy}
+                disabled={isAnyActionBusy || !isOnline}
                 onClick={() => onSetDirectConfirmPrompt(null)}
                 aria-label="Đóng"
                 className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-900/5 text-slate-500 hover:bg-slate-900/10"
@@ -335,7 +342,7 @@ export function CollectTab({
             <div className="flex gap-2">
               <button
                 type="button"
-                disabled={isAnyActionBusy}
+                disabled={isAnyActionBusy || !isOnline}
                 onClick={() => onSetDirectConfirmPrompt(null)}
                 className="flex-1 rounded-2xl border border-slate-200 bg-white py-3 text-sm font-semibold text-slate-600 transition-all active:scale-[0.97] disabled:opacity-50"
               >
@@ -343,7 +350,7 @@ export function CollectTab({
               </button>
               <button
                 type="button"
-                disabled={isAnyActionBusy}
+                disabled={isAnyActionBusy || !isOnline}
                 onClick={() =>
                   void onBatchConfirm(
                     `unpaid:${directConfirmPrompt.debtorId}`,
