@@ -11,11 +11,6 @@ export interface ExpenseGroupDef {
   pillClass: string;
 }
 
-interface QuickCategoryChip {
-  label: string;
-  groupId: ExpenseGroupId;
-}
-
 export const EXPENSE_GROUPS: ExpenseGroupDef[] = [
   {
     id: "food",
@@ -55,33 +50,23 @@ export const EXPENSE_GROUPS: ExpenseGroupDef[] = [
   },
 ];
 
-export const QUICK_CATEGORY_CHIPS: QuickCategoryChip[] = [
-  { label: "Rau", groupId: "food" },
-  { label: "Gạo", groupId: "food" },
-  { label: "Trứng", groupId: "food" },
-  { label: "Gia vị", groupId: "food" },
-  { label: "Ăn uống", groupId: "food" },
-  { label: "Đồ dùng", groupId: "supplies" },
-  { label: "Siêu thị", groupId: "supplies" },
-  { label: "Phòng + Điện nước", groupId: "utilities" },
-  { label: "Khác", groupId: "other" },
-];
+const VALID_GROUP_IDS = new Set<ExpenseGroupId>(
+  EXPENSE_GROUPS.map((g) => g.id),
+);
 
-const VALID_GROUP_IDS = new Set<ExpenseGroupId>([
-  "food",
-  "supplies",
-  "utilities",
-  "other",
-]);
-
-const CHIP_LABEL_TO_GROUP = new Map<string, ExpenseGroupId>(
-  QUICK_CATEGORY_CHIPS.map((c) => [
-    normalizeVietnameseText(c.label),
-    c.groupId,
+// Map trực tiếp từ tên nhóm chuẩn ("Đi chợ & Ăn uống", "Ăn uống"...) sang groupId
+const GROUP_LABEL_TO_ID = new Map<string, ExpenseGroupId>(
+  EXPENSE_GROUPS.flatMap((g) => [
+    [normalizeVietnameseText(g.label), g.id],
+    [normalizeVietnameseText(g.shortLabel), g.id],
   ]),
 );
 
-const GROUP_KEYWORDS: Record<Exclude<ExpenseGroupId, "other">, string[]> = {
+// Giữ lại bộ từ khóa gọn để tự động nhận diện các khoản chi cũ chưa gắn tag `category:<id>`
+const LEGACY_GROUP_KEYWORDS: Record<
+  Exclude<ExpenseGroupId, "other">,
+  string[]
+> = {
   utilities: [
     "dien",
     "nuoc",
@@ -98,7 +83,6 @@ const GROUP_KEYWORDS: Record<Exclude<ExpenseGroupId, "other">, string[]> = {
     "quan ly",
     "gas",
     "binh nuoc",
-    "ve sinh chung",
   ],
   supplies: [
     "sieu thi",
@@ -119,11 +103,8 @@ const GROUP_KEYWORDS: Record<Exclude<ExpenseGroupId, "other">, string[]> = {
     "dau goi",
     "sua tam",
     "kem danh rang",
-    "ban chai",
     "tui rac",
-    "choi",
     "bong den",
-    "moc ao",
   ],
   food: [
     "rau",
@@ -140,8 +121,6 @@ const GROUP_KEYWORDS: Record<Exclude<ExpenseGroupId, "other">, string[]> = {
     "heo",
     "suon",
     "dau hu",
-    "cu",
-    "qua",
     "trai cay",
     "mi",
     "bun",
@@ -154,15 +133,6 @@ const GROUP_KEYWORDS: Record<Exclude<ExpenseGroupId, "other">, string[]> = {
     "sua chua",
     "nuoc mam",
     "dau an",
-    "muoi",
-    "duong",
-    "hanh",
-    "toi",
-    "ot",
-    "ca chua",
-    "bap cai",
-    "cai thao",
-    "chuoi",
     "di cho",
     "do an",
     "an sang",
@@ -172,20 +142,11 @@ const GROUP_KEYWORDS: Record<Exclude<ExpenseGroupId, "other">, string[]> = {
     "ca phe",
     "tra sua",
     "nuoc ngot",
-    "bia",
-    "tra da",
   ],
 };
 
-// Sort all keyword rules by phrase length descending so specific phrases like
-// "nuoc rua chen", "nuoc giat", "nuoc mam", "sua tam", "xa phong", "binh nuoc"
-// always take precedence over shorter root tokens like "nuoc", "sua", or "rac".
-const SORTED_KEYWORD_RULES: Array<{
-  keyword: string;
-  groupId: ExpenseGroupId;
-  regex: RegExp | null;
-}> = (
-  Object.entries(GROUP_KEYWORDS) as Array<
+const SORTED_KEYWORD_RULES = (
+  Object.entries(LEGACY_GROUP_KEYWORDS) as Array<
     [Exclude<ExpenseGroupId, "other">, string[]]
   >
 )
@@ -193,7 +154,6 @@ const SORTED_KEYWORD_RULES: Array<{
     keywords.map((keyword) => ({
       keyword,
       groupId,
-      // Use whole-word boundaries on short tokens (<= 3 chars) to prevent false positives
       regex:
         keyword.length <= 3 ? new RegExp(`(?:^|\\s)${keyword}(?:$|\\s)`) : null,
     })),
@@ -208,16 +168,16 @@ export function getExpenseGroupById(groupId: ExpenseGroupId): ExpenseGroupDef {
 }
 
 /**
- * Classifies an expense into one of the 4 standard ExpenseGroupIds (`food`, `supplies`, `utilities`, `other`).
- * Reads explicit category metadata (`category` or `receipt_url` prefixed with `category:`) first,
- * then classifies old/untagged titles accurately via normalized Vietnamese keyword matching.
+ * Phân loại khoản chi vào 1 trong 4 nhóm chuẩn (`food`, `supplies`, `utilities`, `other`).
+ * Ưu tiên đọc tag `category:<id>` trong `receipt_url` hoặc trường `category`,
+ * sau đó mới dùng từ khóa để phân loại các khoản cũ chưa gắn tag.
  */
 export function classifyExpenseGroup(expense: {
   title: string;
   category?: string | null;
   receipt_url?: string | null;
 }): ExpenseGroupId {
-  // 1. Check persisted `receipt_url` marker (`category:<id>`) if present
+  // 1. Đọc tag chuẩn `category:<id>` lưu trong `receipt_url`
   if (expense.receipt_url?.startsWith("category:")) {
     const tagged = expense.receipt_url.slice("category:".length).trim();
     if (VALID_GROUP_IDS.has(tagged as ExpenseGroupId)) {
@@ -225,37 +185,26 @@ export function classifyExpenseGroup(expense: {
     }
   }
 
-  // 2. Check explicit `category` field against canonical group IDs or chip labels
+  // 2. Kiểm tra trường `category` (nếu có truyền trực tiếp)
   if (expense.category) {
     const normalizedCat = normalizeVietnameseText(expense.category);
     if (VALID_GROUP_IDS.has(normalizedCat as ExpenseGroupId)) {
       return normalizedCat as ExpenseGroupId;
     }
-    const chipMatch = CHIP_LABEL_TO_GROUP.get(normalizedCat);
-    if (chipMatch) {
-      return chipMatch;
-    }
+    const labelMatch = GROUP_LABEL_TO_ID.get(normalizedCat);
+    if (labelMatch) return labelMatch;
   }
 
-  // Direct match against exact chip title (e.g. "Khac" -> other, "Dien nuoc" -> utilities)
-  const normalizedTitle = normalizeVietnameseText(expense.title || "");
-  const exactTitleChip = CHIP_LABEL_TO_GROUP.get(normalizedTitle);
-  if (exactTitleChip) {
-    return exactTitleChip;
-  }
-
-  // 3. Normalized keyword search across combined title + category
+  // 3. Fallback phân loại bằng từ khóa cho các khoản chi cũ chưa có tag
   const haystack = normalizeVietnameseText(
     `${expense.title || ""} ${expense.category || ""}`,
   );
   if (!haystack) return "other";
 
   for (const rule of SORTED_KEYWORD_RULES) {
-    if (rule.regex) {
-      if (rule.regex.test(haystack)) {
-        return rule.groupId;
-      }
-    } else if (haystack.includes(rule.keyword)) {
+    if (
+      rule.regex ? rule.regex.test(haystack) : haystack.includes(rule.keyword)
+    ) {
       return rule.groupId;
     }
   }
