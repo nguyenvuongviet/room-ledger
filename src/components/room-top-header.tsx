@@ -132,7 +132,7 @@ export function RoomTopHeader() {
               <span className="absolute h-[1.8px] w-5 -rotate-45 rounded-full bg-slate-400" />
             </span>
           )}
-        </button> */}
+        </button>*/}
       </header>
 
       <RoomSwitcherSheet
