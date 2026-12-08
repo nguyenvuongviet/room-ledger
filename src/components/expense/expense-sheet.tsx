@@ -3,6 +3,7 @@
 import { AmountCalculatorDock } from "@/components/expense/amount-calculator-dock";
 import { useRoomData } from "@/components/room-data-provider";
 import {
+  classifyExpenseGroup,
   EXPENSE_GROUPS,
   getExpenseGroupById,
 } from "@/lib/categories";
@@ -49,6 +50,7 @@ interface DraftExpenseItem {
   title: string;
   amountText: string;
   groupId: ExpenseGroupId;
+  isManualGroup: boolean;
 }
 
 const QUICK_AMOUNTS = [
@@ -107,6 +109,7 @@ function ExpenseSheetContent({ onClose }: { onClose: () => void }) {
       title: "",
       amountText: "",
       groupId: "other",
+      isManualGroup: false,
     },
   ]);
   const [focusedItemId, setFocusedItemId] = useState<string>("item-1");
@@ -172,13 +175,13 @@ function ExpenseSheetContent({ onClose }: { onClose: () => void }) {
     updateItem(id, (curr) => ({
       ...curr,
       title: nextTitle,
+      groupId: curr.isManualGroup
+        ? curr.groupId
+        : classifyExpenseGroup({ title: nextTitle }),
     }));
   }
 
-  function handleAmountKeyDown(
-    id: string,
-    e: KeyboardEvent<HTMLInputElement>,
-  ) {
+  function handleAmountKeyDown(id: string, e: KeyboardEvent<HTMLInputElement>) {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
 
     if (/^[0-9]$/.test(e.key)) {
@@ -232,7 +235,10 @@ function ExpenseSheetContent({ onClose }: { onClose: () => void }) {
 
     if (e.key === "=" || e.key === "Enter") {
       const targetItem = items.find((it) => it.id === id);
-      if (e.key === "=" || (targetItem && hasAmountExpression(targetItem.amountText))) {
+      if (
+        e.key === "=" ||
+        (targetItem && hasAmountExpression(targetItem.amountText))
+      ) {
         e.preventDefault();
         handleResolveExpression(id);
       }
@@ -285,6 +291,7 @@ function ExpenseSheetContent({ onClose }: { onClose: () => void }) {
         title: "",
         amountText: "",
         groupId: "other",
+        isManualGroup: false,
       },
     ]);
     setFocusedItemId(nextId);
@@ -575,6 +582,7 @@ function ExpenseSheetContent({ onClose }: { onClose: () => void }) {
                                   updateItem(item.id, (curr) => ({
                                     ...curr,
                                     groupId: g.id,
+                                    isManualGroup: true,
                                   }));
                                 }}
                                 className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-all duration-150 active:scale-[0.97] ${
@@ -592,9 +600,7 @@ function ExpenseSheetContent({ onClose }: { onClose: () => void }) {
                       </div>
                     )}
 
-                    <div
-                      onClick={(e) => e.stopPropagation()}
-                    >
+                    <div onClick={(e) => e.stopPropagation()}>
                       <div className="mb-1 flex items-center justify-between gap-2">
                         <label
                           htmlFor={`${item.id}-amount`}
@@ -626,7 +632,9 @@ function ExpenseSheetContent({ onClose }: { onClose: () => void }) {
                           id={`${item.id}-amount`}
                           type="text"
                           inputMode="none"
-                          value={amountNum > 0 ? formatDotNumber(amountNum) : ""}
+                          value={
+                            amountNum > 0 ? formatDotNumber(amountNum) : ""
+                          }
                           onFocus={(e) => {
                             setFocusedItemId(item.id);
                             setCalculatorItemId(item.id);

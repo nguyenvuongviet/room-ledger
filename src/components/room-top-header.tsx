@@ -98,7 +98,7 @@ export function RoomTopHeader() {
         </div>
 
         {/* Nút bật tắt nhạc nền */}
-        <button
+        {/* <button
           type="button"
           onClick={toggleMusic}
           aria-label={isMusicEnabled ? "Tắt nhạc nền" : "Bật nhạc nền"}
@@ -112,16 +112,13 @@ export function RoomTopHeader() {
         >
           {isMusicEnabled ? (
             <>
-              {/* Vòng sóng âm lan tỏa nhẹ báo hiệu nhạc đang phát */}
               <span className="pointer-events-none absolute inset-0 animate-[ping_2.8s_cubic-bezier(0,0,0.2,1)_infinite] rounded-full bg-sky-400/25" />
 
-              {/* Đĩa than lớn xoay tròn */}
               <Disc3
                 strokeWidth={2.2}
                 className="relative h-6 w-6 animate-[spin_5s_linear_infinite]"
               />
 
-              {/* Huy hiệu nốt nhạc ở góc dưới phải -> nhìn phát biết ngay là nhạc */}
               <span className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-white text-blue-600 shadow-sm ring-1 ring-blue-100">
                 <Music2 strokeWidth={2.6} className="h-2.5 w-2.5" />
               </span>
@@ -129,15 +126,13 @@ export function RoomTopHeader() {
           ) : (
             <span className="relative inline-flex items-center justify-center">
               <Disc3 strokeWidth={2} className="h-6 w-6 opacity-55" />
-              {/* Huy hiệu nốt nhạc màu xám khi tắt */}
               <span className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-slate-100 text-slate-400 ring-1 ring-slate-200">
                 <Music2 strokeWidth={2.5} className="h-2.5 w-2.5" />
               </span>
-              {/* Đường gạch chéo báo tắt tiếng */}
               <span className="absolute h-[1.8px] w-5 -rotate-45 rounded-full bg-slate-400" />
             </span>
           )}
-        </button>
+        </button> */}
       </header>
 
       <RoomSwitcherSheet
