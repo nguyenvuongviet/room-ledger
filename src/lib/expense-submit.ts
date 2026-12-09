@@ -20,6 +20,7 @@ export interface ExpenseBatchInputItem {
 
 export interface SubmitExpenseBatchParams {
   roomId: string;
+  roomName?: string;
   paidBy: string;
   currentMemberId: string;
   currentMemberName: string;
@@ -43,6 +44,7 @@ export interface SubmitExpenseBatchResult {
  */
 export async function submitExpenseBatch({
   roomId,
+  roomName,
   paidBy,
   currentMemberId,
   currentMemberName,
@@ -59,6 +61,12 @@ export async function submitExpenseBatch({
   const supabase = createClient();
   const isMultiMode = items.length > 1;
   const effectiveMode = isMultiMode ? "equal" : splitMode;
+
+  const cleanRoomName = roomName?.trim() || "";
+  const roomPrefix = cleanRoomName ? `[${cleanRoomName}] ` : "";
+  const roomDestination = cleanRoomName
+    ? `sổ phòng ${cleanRoomName}`
+    : "sổ phòng";
 
   try {
     const settled = await withRpcTimeout(
@@ -157,7 +165,7 @@ export async function submitExpenseBatch({
         triggerPushNotification({
           roomId,
           targetMemberIds: [debtorId],
-          title: `${payerName} vừa ghi khoản chi mới`,
+          title: `${roomPrefix}${payerName} vừa ghi khoản chi mới`,
           body: `${succeededItems[0].title} • Phần bạn cần trả: ${formatVND(totalOwed)}`,
           url: `/room/${roomId}`,
           tag: `expense-new-${roomId}`,
@@ -166,7 +174,7 @@ export async function submitExpenseBatch({
         triggerPushNotification({
           roomId,
           targetMemberIds: [debtorId],
-          title: `${payerName} vừa thêm ${itemCount} khoản chi mới`,
+          title: `${roomPrefix}${payerName} vừa thêm ${itemCount} khoản chi mới`,
           body: `${previewTitles} • Tổng phần bạn cần trả: ${formatVND(totalOwed)}`,
           url: `/room/${roomId}/settle?tab=pay`,
           tag: `expense-batch-${roomId}`,
@@ -180,12 +188,12 @@ export async function submitExpenseBatch({
         targetMemberIds: [paidBy],
         title:
           itemCount === 1
-            ? `${currentMemberName} vừa ghi hộ khoản bạn đã ứng`
-            : `${currentMemberName} vừa ghi hộ ${itemCount} khoản bạn đã ứng`,
+            ? `${roomPrefix}${currentMemberName} vừa ghi hộ khoản bạn đã ứng`
+            : `${roomPrefix}${currentMemberName} vừa ghi hộ ${itemCount} khoản bạn đã ứng`,
         body:
           itemCount === 1
-            ? `${succeededItems[0].title} (${formatVND(totalSuccessAmount)}) — Đã thêm vào sổ phòng`
-            : `${previewTitles} (${formatVND(totalSuccessAmount)}) — Đã thêm vào sổ phòng`,
+            ? `${succeededItems[0].title} (${formatVND(totalSuccessAmount)}) — Đã thêm vào ${roomDestination}`
+            : `${previewTitles} (${formatVND(totalSuccessAmount)}) — Đã thêm vào ${roomDestination}`,
         url: `/room/${roomId}`,
         tag: `expense-payer-${roomId}`,
       });

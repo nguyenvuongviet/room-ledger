@@ -75,6 +75,7 @@ async function RoomLayoutGuard({ children, params }: RoomLayoutProps) {
         cycles: snapshot.cycles,
         activeCycleId: snapshot.activeCycleId,
         expenses: snapshot.expenses ?? [],
+        transfers: snapshot.transfers,
         cyclePendingSummaries: snapshot.cyclePendingSummaries,
         monthlyTotalsByKey: snapshot.monthlyTotalsByKey,
       }}

@@ -3,6 +3,7 @@ import type {
   ExpenseGroupId,
   ExpenseItem,
   ExpenseSplit,
+  PairwiseNetDebt,
   PaySplitItem,
   ReceivableGroupByDebtor,
   RoomMember,
@@ -43,8 +44,8 @@ export interface ExpenseActionSummary {
 }
 
 /**
- * Splits an integer VND amount equally among members,
- * distributing any 1-2 VND remainder to the first members so the sum equals totalAmount.
+- Splits an integer VND amount equally among members,
+- distributing any 1-2 VND remainder to the first members so the sum equals totalAmount.
  */
 export function splitAmountEqually(
   totalAmount: number,
@@ -72,8 +73,8 @@ export function splitAmountEqually(
 }
 
 /**
- * Calculates total spending, per-member net balances from unconfirmed splits,
- * and filters expenses that still have pending/claimed splits.
+- Calculates total spending, per-member net balances from unconfirmed splits,
+- and filters expenses that still have pending/claimed splits.
  */
 export function computeRoomBalances(
   members: RoomMember[],
@@ -117,7 +118,7 @@ export function computeRoomBalances(
 }
 
 /**
- * Summarizes personal action counts and unpaid debt across a cycle's active expenses.
+- Summarizes personal action counts and unpaid debt across a cycle's active expenses.
  */
 export function getExpenseActionSummary(
   expenses: ExpenseItem[],
@@ -148,7 +149,7 @@ export function getExpenseActionSummary(
 }
 
 /**
- * Computes the personal-first settlement status of one expense for `currentMemberId`.
+- Computes the personal-first settlement status of one expense for `currentMemberId`.
  */
 export function getExpensePersonalImpact(
   expense: ExpenseItem,
@@ -195,8 +196,8 @@ export function getExpensePersonalImpact(
 }
 
 /**
- * Groups room expense splits into "to pay", "to collect", and "done" buckets
- * relative to the current member.
+- Groups room expense splits into "to pay", "to collect", and "done" buckets
+- relative to the current member.
  */
 export function computeSettleOverview(
   expenses: ExpenseItem[],
@@ -242,7 +243,7 @@ export function computeSettleOverview(
 }
 
 /**
- * Groups current member's unpaid splits (`status === "unpaid"`) by receiver (`paid_by`).
+- Groups current member's unpaid splits (`status === "unpaid"`) by receiver (`paid_by`).
  */
 export function groupUnpaidSplitsByReceiver(
   expenses: ExpenseItem[],
@@ -281,8 +282,8 @@ export function groupUnpaidSplitsByReceiver(
 }
 
 /**
- * Groups debtor splits awaiting collection (`status === "claimed"` or `"unpaid"`)
- * by debtor (`split.member_id`), sorting claimed-pending debtors to the top.
+- Groups debtor splits awaiting collection (`status === "claimed"` or `"unpaid"`)
+- by debtor (`split.member_id`), sorting claimed-pending debtors to the top.
  */
 export function groupReceivablesByDebtor(
   expenses: ExpenseItem[],
@@ -339,6 +340,246 @@ export function groupReceivablesByDebtor(
       return b.claimedTotal - a.claimedTotal;
     }
     return b.pendingTotal - a.pendingTotal;
+  });
+}
+
+/**
+- Computes pairwise netted debts between pairs of members (A, B)
+- ONLY when mutual two-way debts exist.
+- Pending claimed two-way batches stay frozen at their submitted snapshot so
+- newly added unpaid expenses do not mutate an in-flight netting request.
+ */
+export function computePairwiseNetDebts(
+  expenses: ExpenseItem[],
+  members: RoomMember[],
+): PairwiseNetDebt[];
+export function computePairwiseNetDebts(
+  expenses: ExpenseItem[],
+  splits: ExpenseSplit[],
+  members: RoomMember[],
+): PairwiseNetDebt[];
+export function computePairwiseNetDebts(
+  expenses: ExpenseItem[],
+  splitsOrMembers: ExpenseSplit[] | RoomMember[],
+  maybeMembers?: RoomMember[],
+): PairwiseNetDebt[] {
+  const hasExplicitSplits = maybeMembers !== undefined;
+  const members = hasExplicitSplits
+    ? maybeMembers
+    : (splitsOrMembers as RoomMember[]);
+  const explicitSplits = hasExplicitSplits
+    ? (splitsOrMembers as ExpenseSplit[])
+    : [];
+
+  const memberMap = new Map(members.map((m) => [m.id, m]));
+  const splitsByExpenseId = new Map<string, ExpenseSplit[]>();
+
+  if (explicitSplits.length > 0) {
+    for (const split of explicitSplits) {
+      const list = splitsByExpenseId.get(split.expense_id);
+      if (list) {
+        list.push(split);
+      } else {
+        splitsByExpenseId.set(split.expense_id, [split]);
+      }
+    }
+  }
+
+  interface PairAccumulator {
+    memberAId: string;
+    memberBId: string;
+    aClaimedBAmount: number;
+    bClaimedAAmount: number;
+    aClaimedBItems: PaySplitItem[];
+    bClaimedAItems: PaySplitItem[];
+    aUnpaidBAmount: number;
+    bUnpaidAAmount: number;
+    aUnpaidBItems: PaySplitItem[];
+    bUnpaidAItems: PaySplitItem[];
+  }
+
+  const pairMap = new Map<string, PairAccumulator>();
+
+  for (const expense of expenses) {
+    if (expense.deleted_at) continue;
+
+    const expenseSplits =
+      explicitSplits.length > 0
+        ? (splitsByExpenseId.get(expense.id) ?? expense.splits ?? [])
+        : (expense.splits ?? []);
+
+    for (const split of expenseSplits) {
+      if (split.status === "confirmed") continue;
+      if (split.member_id === expense.paid_by) continue;
+      if (split.amount <= 0) continue;
+
+      const debtorId = split.member_id;
+      const creditorId = expense.paid_by;
+      const [memberAId, memberBId] =
+        debtorId < creditorId ? [debtorId, creditorId] : [creditorId, debtorId];
+      const pairKey = `${memberAId}::${memberBId}`;
+
+      let acc = pairMap.get(pairKey);
+      if (!acc) {
+        acc = {
+          memberAId,
+          memberBId,
+          aClaimedBAmount: 0,
+          bClaimedAAmount: 0,
+          aClaimedBItems: [],
+          bClaimedAItems: [],
+          aUnpaidBAmount: 0,
+          bUnpaidAAmount: 0,
+          aUnpaidBItems: [],
+          bUnpaidAItems: [],
+        };
+        pairMap.set(pairKey, acc);
+      }
+
+      const item: PaySplitItem = { split, expense };
+      if (split.status === "claimed") {
+        if (debtorId === memberAId) {
+          acc.aClaimedBAmount += split.amount;
+          acc.aClaimedBItems.push(item);
+        } else {
+          acc.bClaimedAAmount += split.amount;
+          acc.bClaimedAItems.push(item);
+        }
+      } else {
+        if (debtorId === memberAId) {
+          acc.aUnpaidBAmount += split.amount;
+          acc.aUnpaidBItems.push(item);
+        } else {
+          acc.bUnpaidAAmount += split.amount;
+          acc.bUnpaidAItems.push(item);
+        }
+      }
+    }
+  }
+
+  const results: PairwiseNetDebt[] = [];
+
+  const sortBySpentDesc = (a: PaySplitItem, b: PaySplitItem) =>
+    new Date(b.expense.spent_at).getTime() -
+    new Date(a.expense.spent_at).getTime();
+
+  const buildPair = (
+    memberAId: string,
+    memberBId: string,
+    aAmount: number,
+    bAmount: number,
+    aItems: PaySplitItem[],
+    bItems: PaySplitItem[],
+  ): PairwiseNetDebt => {
+    const diff = aAmount - bAmount;
+    const netAmount = Math.abs(diff);
+    const isTie = netAmount === 0;
+    const aOwesMore = diff >= 0;
+    const fromMemberId = aOwesMore ? memberAId : memberBId;
+    const toMemberId = aOwesMore ? memberBId : memberAId;
+    const grossFromOwes = aOwesMore ? aAmount : bAmount;
+    const grossToOwes = aOwesMore ? bAmount : aAmount;
+
+    const fromPayItems = [...(aOwesMore ? aItems : bItems)].sort(
+      sortBySpentDesc,
+    );
+    const toPayItems = [...(aOwesMore ? bItems : aItems)].sort(sortBySpentDesc);
+
+    const fromSplitIds = fromPayItems.map((i) => i.split.id);
+    const toSplitIds = toPayItems.map((i) => i.split.id);
+    const splitIdsToSettle = [...fromSplitIds, ...toSplitIds];
+
+    let claimedCount = 0;
+    let unpaidCount = 0;
+    for (const item of fromPayItems) {
+      if (item.split.status === "claimed") claimedCount += 1;
+      else if (item.split.status === "unpaid") unpaidCount += 1;
+    }
+    for (const item of toPayItems) {
+      if (item.split.status === "claimed") claimedCount += 1;
+      else if (item.split.status === "unpaid") unpaidCount += 1;
+    }
+
+    return {
+      fromMemberId,
+      fromMember: memberMap.get(fromMemberId),
+      toMemberId,
+      toMember: memberMap.get(toMemberId),
+      grossFromOwes,
+      grossToOwes,
+      netAmount,
+      isTwoWayOffset: true,
+      isTie,
+      splitIdsToSettle,
+      fromSplitIds,
+      toSplitIds,
+      fromPayItems,
+      toPayItems,
+      claimedCount,
+      unpaidCount,
+    };
+  };
+
+  for (const acc of pairMap.values()) {
+    // Pairwise RPC claims mark the counterpart's splits as claimed with a
+    // null payment method. Ordinary single payments always carry a method.
+    const pairwiseMarkers = [
+      ...acc.aClaimedBItems,
+      ...acc.bClaimedAItems,
+    ].filter((item) => item.split.payment_method === null);
+
+    if (pairwiseMarkers.length > 0) {
+      const batchPaidAt = new Set(
+        pairwiseMarkers.map((item) => item.split.paid_at),
+      );
+      const aItems = acc.aClaimedBItems.filter((item) =>
+        batchPaidAt.has(item.split.paid_at),
+      );
+      const bItems = acc.bClaimedAItems.filter((item) =>
+        batchPaidAt.has(item.split.paid_at),
+      );
+      const aAmount = aItems.reduce((sum, item) => sum + item.split.amount, 0);
+      const bAmount = bItems.reduce((sum, item) => sum + item.split.amount, 0);
+
+      if (aAmount > 0 && bAmount > 0) {
+        results.push(
+          buildPair(
+            acc.memberAId,
+            acc.memberBId,
+            aAmount,
+            bAmount,
+            aItems,
+            bItems,
+          ),
+        );
+      }
+      continue;
+    }
+
+    // A normal payment reported by one member stays a regular pending payment;
+    // only the remaining unpaid splits can form a new pairwise offset.
+    if (acc.aUnpaidBAmount > 0 && acc.bUnpaidAAmount > 0) {
+      results.push(
+        buildPair(
+          acc.memberAId,
+          acc.memberBId,
+          acc.aUnpaidBAmount,
+          acc.bUnpaidAAmount,
+          acc.aUnpaidBItems,
+          acc.bUnpaidAItems,
+        ),
+      );
+    }
+  }
+
+  return results.sort((a, b) => {
+    if (b.netAmount !== a.netAmount) return b.netAmount - a.netAmount;
+    if (b.grossFromOwes !== a.grossFromOwes) {
+      return b.grossFromOwes - a.grossFromOwes;
+    }
+    const nameA = a.fromMember?.display_name ?? "";
+    const nameB = b.fromMember?.display_name ?? "";
+    return nameA.localeCompare(nameB, "vi");
   });
 }
 

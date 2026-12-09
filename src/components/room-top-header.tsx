@@ -4,6 +4,7 @@ import { useMusic } from "@/components/music-provider";
 import { useRoomData } from "@/components/room-data-provider";
 import { RoomSwitcherSheet } from "@/components/room-switcher-sheet";
 import { CycleSwitcherSheet } from "@/components/room/cycle-switcher-sheet";
+import { useIsClient } from "@/hooks";
 import { Calendar, ChevronDown, Disc3, Loader2, Music2 } from "lucide-react";
 import { usePathname } from "next/navigation";
 import { useMemo, useState } from "react";
@@ -29,6 +30,7 @@ export function RoomTopHeader() {
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [cycleSwitcherOpen, setCycleSwitcherOpen] = useState(false);
   const { isEnabled: isMusicEnabled, toggleMusic } = useMusic();
+  const isClient = useIsClient();
 
   const activeMemberCount = useMemo(
     () => members.filter((m) => !m.left_at).length,
@@ -97,42 +99,46 @@ export function RoomTopHeader() {
           )}
         </div>
 
-        {/* Nút bật tắt nhạc nền */}
-        {/* <button
-          type="button"
-          onClick={toggleMusic}
-          aria-label={isMusicEnabled ? "Tắt nhạc nền" : "Bật nhạc nền"}
-          title={isMusicEnabled ? "Tắt nhạc nền" : "Bật nhạc nền"}
-          aria-pressed={isMusicEnabled}
-          className={`relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-all duration-200 active:scale-90 ${
-            isMusicEnabled
-              ? "bg-linear-to-tr from-blue-600 to-sky-500 text-white shadow-md shadow-blue-500/30 ring-2 ring-blue-400/40"
-              : "bg-white/90 text-slate-400 ring-1 ring-slate-200/80 hover:text-slate-600"
-          }`}
-        >
-          {isMusicEnabled ? (
-            <>
-              <span className="pointer-events-none absolute inset-0 animate-[ping_2.8s_cubic-bezier(0,0,0.2,1)_infinite] rounded-full bg-sky-400/25" />
+        {/* Keep the server and first client render identical before showing the music toggle. */}
+        {isClient ? (
+          <button
+            type="button"
+            onClick={toggleMusic}
+            aria-label={isMusicEnabled ? "Tắt nhạc nền" : "Bật nhạc nền"}
+            title={isMusicEnabled ? "Tắt nhạc nền" : "Bật nhạc nền"}
+            aria-pressed={isMusicEnabled}
+            className={`relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-all duration-200 active:scale-90 ${
+              isMusicEnabled
+                ? "bg-linear-to-tr from-blue-600 to-sky-500 text-white shadow-md shadow-blue-500/30 ring-2 ring-blue-400/40"
+                : "bg-white/90 text-slate-400 ring-1 ring-slate-200/80 hover:text-slate-600"
+            }`}
+          >
+            {isMusicEnabled ? (
+              <>
+                <span className="pointer-events-none absolute inset-0 animate-[ping_2.8s_cubic-bezier(0,0,0.2,1)_infinite] rounded-full bg-sky-400/25" />
 
-              <Disc3
-                strokeWidth={2.2}
-                className="relative h-6 w-6 animate-[spin_5s_linear_infinite]"
-              />
+                <Disc3
+                  strokeWidth={2.2}
+                  className="relative h-6 w-6 animate-[spin_5s_linear_infinite]"
+                />
 
-              <span className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-white text-blue-600 shadow-sm ring-1 ring-blue-100">
-                <Music2 strokeWidth={2.6} className="h-2.5 w-2.5" />
+                <span className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-white text-blue-600 shadow-sm ring-1 ring-blue-100">
+                  <Music2 strokeWidth={2.6} className="h-2.5 w-2.5" />
+                </span>
+              </>
+            ) : (
+              <span className="relative inline-flex items-center justify-center">
+                <Disc3 strokeWidth={2} className="h-6 w-6 opacity-55" />
+                <span className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-slate-100 text-slate-400 ring-1 ring-slate-200">
+                  <Music2 strokeWidth={2.5} className="h-2.5 w-2.5" />
+                </span>
+                <span className="absolute h-[1.8px] w-5 -rotate-45 rounded-full bg-slate-400" />
               </span>
-            </>
-          ) : (
-            <span className="relative inline-flex items-center justify-center">
-              <Disc3 strokeWidth={2} className="h-6 w-6 opacity-55" />
-              <span className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-slate-100 text-slate-400 ring-1 ring-slate-200">
-                <Music2 strokeWidth={2.5} className="h-2.5 w-2.5" />
-              </span>
-              <span className="absolute h-[1.8px] w-5 -rotate-45 rounded-full bg-slate-400" />
-            </span>
-          )}
-        </button>*/}
+            )}
+          </button>
+        ) : (
+          <span aria-hidden="true" className="h-10 w-10 shrink-0" />
+        )}
       </header>
 
       <RoomSwitcherSheet

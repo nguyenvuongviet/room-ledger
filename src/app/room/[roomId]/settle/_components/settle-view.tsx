@@ -5,18 +5,21 @@ import { PaymentSheet } from "@/components/payment/payment-sheet";
 import { useRoomData } from "@/components/room-data-provider";
 import { useExpenseDetail } from "@/hooks";
 import { formatMonthLabelPadded, parseCycleYearMonth } from "@/lib/date";
-import {
-  computeSettleOverview,
-  groupReceivablesByDebtor,
-  groupUnpaidSplitsByReceiver,
-} from "@/lib/finance";
+import { computePairwiseNetDebts, computeSettleOverview } from "@/lib/finance";
 import { formatVND } from "@/lib/format";
-import type { ExpenseSplit, PaySplitItem, RoomMember } from "@/types";
+import type {
+  ExpenseSplit,
+  PairwiseNetDebt,
+  PaySplitItem,
+  RoomMember,
+  SettlementTransfer,
+} from "@/types";
 import { AlertCircle } from "lucide-react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { Suspense, useMemo, useRef, useState } from "react";
 import { CollectTab, type DirectConfirmPrompt } from "./collect-tab";
 import { DoneTab } from "./done-tab";
+import { PairwiseNettingCard } from "./pairwise-netting-card";
 import { PayTab } from "./pay-tab";
 
 type SettleTab = "pay" | "receive" | "done";
@@ -42,9 +45,12 @@ function SettleViewContent() {
     pastCyclesWithMyPending,
     selectCycle,
     expenses,
+    transfers,
     isOnline,
     optimisticUpdateSplitStatus,
     optimisticBatchUpdateSplitStatus,
+    optimisticSettlePairwiseNet,
+    optimisticConfirmLegacyTransfer,
     optimisticDeleteExpense,
   } = useRoomData();
 
@@ -86,7 +92,9 @@ function SettleViewContent() {
   const [payContext, setPayContext] = useState<{
     splits: PaySplitItem[];
     toMember: RoomMember | undefined;
+    pairwisePair?: PairwiseNetDebt;
   } | null>(null);
+  const [selectedPairKey, setSelectedPairKey] = useState<string | null>(null);
 
   const [deselectedIds, setDeselectedIds] = useState<Record<string, boolean>>(
     {},
@@ -112,19 +120,9 @@ function SettleViewContent() {
       [expenses, currentMember.id],
     );
 
-  const unpaidGroups = useMemo(
-    () => groupUnpaidSplitsByReceiver(expenses, members, currentMember.id),
-    [expenses, members, currentMember.id],
-  );
-
-  const claimedToPayItems = useMemo(
-    () => toPayItems.filter(({ split }) => split.status === "claimed"),
-    [toPayItems],
-  );
-
-  const receivableGroups = useMemo(
-    () => groupReceivablesByDebtor(expenses, members, currentMember.id),
-    [expenses, members, currentMember.id],
+  const pairwiseDebts = useMemo(
+    () => computePairwiseNetDebts(expenses, members),
+    [expenses, members],
   );
 
   const openCycleLabel = openCycle
@@ -221,6 +219,93 @@ function SettleViewContent() {
     }
   }
 
+  async function handleProposeTie(pair: PairwiseNetDebt) {
+    if (actionInFlightRef.current || isAnyActionBusy || !isOnline) return;
+    actionInFlightRef.current = true;
+    setBatchError(null);
+    setBusyGroupKey(`pair:${pair.fromMemberId}:${pair.toMemberId}`);
+
+    try {
+      const { error } = await optimisticSettlePairwiseNet({
+        pair,
+        action: "claim",
+        paymentMethod: "cash",
+        methodDisplayLabel: "Cấn trừ hòa 0đ",
+      });
+      if (error) {
+        setBatchError(error);
+      }
+    } finally {
+      actionInFlightRef.current = false;
+      setBusyGroupKey(null);
+    }
+  }
+
+  async function handleConfirmPairwiseNet(pair: PairwiseNetDebt) {
+    if (actionInFlightRef.current || isAnyActionBusy || !isOnline) return;
+    actionInFlightRef.current = true;
+    setBatchError(null);
+    setBusyGroupKey(`pair:${pair.fromMemberId}:${pair.toMemberId}`);
+
+    try {
+      const { error } = await optimisticSettlePairwiseNet({
+        pair,
+        action: "confirm",
+        paymentMethod: "cash",
+      });
+      if (error) {
+        setBatchError(error);
+      }
+    } finally {
+      actionInFlightRef.current = false;
+      setBusyGroupKey(null);
+    }
+  }
+
+  async function handleRevertPairwiseNet(pair: PairwiseNetDebt) {
+    if (actionInFlightRef.current || isAnyActionBusy || !isOnline) return;
+    actionInFlightRef.current = true;
+    setBatchError(null);
+    setBusyGroupKey(`pair:${pair.fromMemberId}:${pair.toMemberId}`);
+
+    try {
+      const { error } = await optimisticSettlePairwiseNet({
+        pair,
+        action: "revert",
+        paymentMethod: null,
+      });
+      if (error) {
+        setBatchError(error);
+      }
+    } finally {
+      actionInFlightRef.current = false;
+      setBusyGroupKey(null);
+    }
+  }
+
+  async function handleConfirmLegacyTransfer(
+    transfer: SettlementTransfer,
+    matchingPair?: PairwiseNetDebt,
+  ) {
+    if (actionInFlightRef.current || isAnyActionBusy || !isOnline) return;
+    actionInFlightRef.current = true;
+    setBatchError(null);
+    setBusyGroupKey(`legacy:${transfer.id}`);
+
+    try {
+      const { error } = await optimisticConfirmLegacyTransfer({
+        transfer,
+        matchingPair,
+      });
+      if (error) {
+        setBatchError(error);
+      }
+    } finally {
+      actionInFlightRef.current = false;
+      setBusyGroupKey(null);
+    }
+  }
+
   return (
     <div className="space-y-3.5 px-4 pt-2 pb-4">
       {isViewingPastCycle && openCycle && (
@@ -274,7 +359,12 @@ function SettleViewContent() {
 
       {/* Summary Cards */}
       <div className="grid grid-cols-2 gap-3">
-        <div className="glass-card p-3.5">
+        <button
+          type="button"
+          onClick={() => handleSelectTab("pay")}
+          aria-label={`Xem các khoản cần trả: ${toPayItems.length} khoản, ${formatVND(totalToPay)}`}
+          className="glass-card w-full p-3.5 text-left transition-all hover:bg-white/70 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+        >
           <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
             Bạn cần trả
           </p>
@@ -284,9 +374,14 @@ function SettleViewContent() {
           <p className="mt-0.5 text-[11px] text-slate-400">
             {toPayItems.length} khoản
           </p>
-        </div>
+        </button>
 
-        <div className="glass-card p-3.5">
+        <button
+          type="button"
+          onClick={() => handleSelectTab("receive")}
+          aria-label={`Xem các khoản chờ thu: ${toCollectItems.length} khoản, ${formatVND(totalToCollect)}`}
+          className="glass-card w-full p-3.5 text-left transition-all hover:bg-white/70 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+        >
           <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
             Bạn chờ thu
           </p>
@@ -296,8 +391,34 @@ function SettleViewContent() {
           <p className="mt-0.5 text-[11px] text-slate-400">
             {toCollectItems.length} khoản
           </p>
-        </div>
+        </button>
       </div>
+
+      <PairwiseNettingCard
+        pairs={pairwiseDebts}
+        legacyTransfers={transfers}
+        memberMap={memberMap}
+        currentMemberId={currentMember.id}
+        isRoomAdmin={
+          currentMember.role === "admin" || currentMember.role === "owner"
+        }
+        isOnline={isOnline}
+        busyKey={busyGroupKey}
+        selectedPairKey={selectedPairKey}
+        onSelectPairKey={setSelectedPairKey}
+        onPayPairwise={(pair) =>
+          setPayContext({
+            splits: pair.fromPayItems,
+            toMember: pair.toMember,
+            pairwisePair: pair,
+          })
+        }
+        onProposeTie={handleProposeTie}
+        onConfirmPairwise={handleConfirmPairwiseNet}
+        onRevertPairwise={handleRevertPairwiseNet}
+        onConfirmLegacyTransfer={handleConfirmLegacyTransfer}
+        onOpenExpenseDetail={openExpenseDetail}
+      />
 
       {/* iOS Segmented Control */}
       <div className="liquid-glass-pill grid grid-cols-3 rounded-full p-1">
@@ -345,26 +466,35 @@ function SettleViewContent() {
       {tab === "pay" && (
         <PayTab
           selectedCycleId={selectedCycleId}
-          toPayCount={toPayItems.length}
-          unpaidGroups={unpaidGroups}
-          claimedToPayItems={claimedToPayItems}
+          expenses={expenses}
+          pairwiseDebts={pairwiseDebts}
           memberMap={memberMap}
+          currentMemberId={currentMember.id}
           deselectedIds={deselectedIds}
           groupVisibleCounts={groupVisibleCounts}
+          busyRowAction={busyRowAction}
+          isAnyActionBusy={isAnyActionBusy}
           isOnline={isOnline}
           onToggleSplit={toggleSplitSelection}
           onUpdateGroupLimit={handleUpdateGroupLimit}
           onPaySplits={(splits, toMember) =>
             setPayContext({ splits, toMember })
           }
+          onResetClaimed={handleResetClaimed}
           onOpenExpenseDetail={openExpenseDetail}
+          onOpenPairwise={(pair) =>
+            setSelectedPairKey(`${pair.fromMemberId}:${pair.toMemberId}`)
+          }
         />
       )}
 
       {tab === "receive" && (
         <CollectTab
           selectedCycleId={selectedCycleId}
-          receivableGroups={receivableGroups}
+          expenses={expenses}
+          pairwiseDebts={pairwiseDebts}
+          memberMap={memberMap}
+          currentMemberId={currentMember.id}
           groupVisibleCounts={groupVisibleCounts}
           busyRowAction={busyRowAction}
           busyGroupKey={busyGroupKey}
@@ -377,6 +507,9 @@ function SettleViewContent() {
           onResetClaimed={handleResetClaimed}
           onBatchConfirm={handleBatchConfirm}
           onOpenExpenseDetail={openExpenseDetail}
+          onOpenPairwise={(pair) =>
+            setSelectedPairKey(`${pair.fromMemberId}:${pair.toMemberId}`)
+          }
         />
       )}
 
@@ -423,6 +556,26 @@ function SettleViewContent() {
         onClose={() => setPayContext(null)}
         splits={payContext?.splits ?? []}
         toMember={payContext?.toMember}
+        amountOverride={payContext?.pairwisePair?.netAmount}
+        pairwiseSummary={
+          payContext?.pairwisePair?.isTwoWayOffset
+            ? {
+                grossFromOwes: payContext.pairwisePair.grossFromOwes,
+                grossToOwes: payContext.pairwisePair.grossToOwes,
+              }
+            : undefined
+        }
+        onSubmitClaim={
+          payContext?.pairwisePair
+            ? async ({ paymentMethod, methodDisplayLabel }) =>
+                optimisticSettlePairwiseNet({
+                  pair: payContext.pairwisePair!,
+                  action: "claim",
+                  paymentMethod,
+                  methodDisplayLabel,
+                })
+            : undefined
+        }
       />
     </div>
   );

@@ -207,7 +207,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
       setIsEnabled(next);
       if (next) {
         // Bật tắt nhạc nền
-        // startPlayback();
+        startPlayback();
       } else {
         stopPlayback();
       }
@@ -224,9 +224,9 @@ export function MusicProvider({ children }: { children: ReactNode }) {
   }, [startPlayback]);
 
   // Bật tắt nhạc nền
-  // useEffect(() => {
-  //   startPlayback();
-  // }, [startPlayback]);
+  useEffect(() => {
+    startPlayback();
+  }, [startPlayback]);
 
   useEffect(() => {
     if (typeof navigator === "undefined" || !("mediaSession" in navigator)) {

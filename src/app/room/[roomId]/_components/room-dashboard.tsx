@@ -191,7 +191,7 @@ export function RoomDashboard() {
     loadMore,
   } = usePagination(filteredExpenses.length, paginationResetKey, 15);
 
-  const { isDayCollapsed, toggleDay } = useDailyAccordion(selectedCycleId, 3);
+  const { isDayCollapsed, toggleDay } = useDailyAccordion(selectedCycleId, 0);
 
   const visibleExpenses = useMemo(
     () => filteredExpenses.slice(0, visibleCount),
@@ -575,10 +575,16 @@ export function RoomDashboard() {
           <div>
             {dailyGroups.map((group, dayIndex) => {
               const forceExpand = Boolean(normalizedQuery);
+              const allExpensesSettled = group.items.every(
+                (expense) =>
+                  expense.splits.length > 0 &&
+                  expense.splits.every((split) => split.status === "confirmed"),
+              );
               const collapsed = isDayCollapsed(
                 group.dayKey,
                 dayIndex,
                 forceExpand,
+                allExpensesSettled,
               );
 
               return (
@@ -593,7 +599,12 @@ export function RoomDashboard() {
                   }
                   collapsed={collapsed}
                   onToggle={() =>
-                    toggleDay(group.dayKey, dayIndex, forceExpand)
+                    toggleDay(
+                      group.dayKey,
+                      dayIndex,
+                      forceExpand,
+                      allExpensesSettled,
+                    )
                   }
                 >
                   {group.items.map((expense) => (

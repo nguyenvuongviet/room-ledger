@@ -14,7 +14,6 @@ import {
   groupItemsByVNDay,
 } from "@/lib/date";
 import {
-  formatCompactVND,
   formatMemberName,
   formatPaymentMethod,
   formatVND,
@@ -129,7 +128,7 @@ export function DoneTab({
   );
   const { isDayCollapsed, toggleDay } = useDailyAccordion(
     `${selectedCycleId}:done`,
-    3,
+    0,
   );
 
   const visibleDoneItems = useMemo(
@@ -235,26 +234,17 @@ export function DoneTab({
               forceExpand,
             );
 
-            const rightSummary =
-              group.inTotal > 0 && group.outTotal > 0 ? (
-                <>
-                  <span className="text-teal-600">
-                    Thu +{formatCompactVND(group.inTotal)}
-                  </span>
-                  <span className="text-slate-300">•</span>
-                  <span className="text-slate-600">
-                    Trả -{formatCompactVND(group.outTotal)}
-                  </span>
-                </>
-              ) : group.inTotal > 0 ? (
-                <span className="text-teal-600">
-                  Tổng thu +{formatVND(group.inTotal)}
-                </span>
-              ) : (
-                <span className="text-slate-600">
-                  Tổng trả -{formatVND(group.outTotal)}
-                </span>
-              );
+            const summaryItems = [
+              { sign: "+", amount: group.inTotal, color: "text-teal-600" },
+              { sign: "-", amount: group.outTotal, color: "text-rose-600" },
+            ].filter((item) => item.amount > 0);
+            const rightSummary = summaryItems.map((item, index) => (
+              <span key={item.sign} className={item.color}>
+                {index > 0 && <span className="px-1.5 text-slate-300">|</span>}
+                {item.sign}
+                {formatVND(item.amount)}
+              </span>
+            ));
 
             return (
               <DailyGroupSection
@@ -320,7 +310,7 @@ export function DoneTab({
                       <div className="flex shrink-0 items-center gap-2">
                         <span
                           className={`text-[15px] font-bold tabular-nums ${
-                            isIncoming ? "text-teal-600" : "text-slate-700"
+                            isIncoming ? "text-teal-600" : "text-rose-600"
                           }`}
                         >
                           {isIncoming ? "+" : "-"}

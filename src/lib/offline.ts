@@ -7,6 +7,7 @@ import type {
   RoomInfo,
   RoomMember,
   SettlementCycle,
+  SettlementTransfer,
 } from "@/types";
 import { useSyncExternalStore } from "react";
 
@@ -63,6 +64,8 @@ export interface OfflineRoomCachePayload {
   activeCycleId: string;
   expenses: ExpenseItem[];
   expensesByCycleId?: Record<string, ExpenseItem[]>;
+  transfers?: SettlementTransfer[];
+  transfersByCycleId?: Record<string, SettlementTransfer[]>;
   cyclePendingSummaries: Record<string, CyclePendingSummary>;
   monthlyTotalsByKey: Record<string, number>;
   cachedAt: string;
@@ -83,13 +86,21 @@ export function writeRoomOfflineCache(
       ...(existing?.expensesByCycleId ?? {}),
       ...(payload.expensesByCycleId ?? {}),
     };
+    const mergedTransfersByCycle: Record<string, SettlementTransfer[]> = {
+      ...(existing?.transfersByCycleId ?? {}),
+      ...(payload.transfersByCycleId ?? {}),
+    };
     if (payload.activeCycleId) {
       mergedExpensesByCycle[payload.activeCycleId] = payload.expenses;
+      if (payload.transfers) {
+        mergedTransfersByCycle[payload.activeCycleId] = payload.transfers;
+      }
     }
 
     const nextPayload: OfflineRoomCachePayload = {
       ...payload,
       expensesByCycleId: mergedExpensesByCycle,
+      transfersByCycleId: mergedTransfersByCycle,
     };
     window.localStorage.setItem(
       getRoomCacheKey(roomId),
@@ -124,6 +135,8 @@ export function readRoomOfflineCache(
       activeCycleId: parsed.activeCycleId ?? "",
       expenses: parsed.expenses,
       expensesByCycleId: parsed.expensesByCycleId ?? {},
+      transfers: parsed.transfers ?? [],
+      transfersByCycleId: parsed.transfersByCycleId ?? {},
       cyclePendingSummaries: parsed.cyclePendingSummaries ?? {},
       monthlyTotalsByKey: parsed.monthlyTotalsByKey ?? {},
       cachedAt: parsed.cachedAt ?? "",
@@ -241,7 +254,10 @@ export function addOfflineExpenseDraft(
   return created;
 }
 
-export function removeOfflineExpenseDraft(roomId: string, draftId: string): void {
+export function removeOfflineExpenseDraft(
+  roomId: string,
+  draftId: string,
+): void {
   const current = readOfflineExpenseDrafts(roomId);
   const next = current.filter((d) => d.id !== draftId);
   writeOfflineExpenseDrafts(roomId, next);

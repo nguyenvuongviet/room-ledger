@@ -46,11 +46,22 @@ import {
 import { QRCodeCanvas } from "qrcode.react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+interface PairwiseSummaryInfo {
+  grossFromOwes: number;
+  grossToOwes: number;
+}
+
 interface PaymentSheetProps {
   open: boolean;
   onClose: () => void;
   splits: PaySplitItem[];
   toMember: RoomMember | undefined;
+  amountOverride?: number;
+  pairwiseSummary?: PairwiseSummaryInfo;
+  onSubmitClaim?: (params: {
+    paymentMethod: PaymentMethod;
+    methodDisplayLabel: string;
+  }) => Promise<{ error: string | null }>;
 }
 
 const FAVORITE_BANK_KEY = "so-tro-favorite-bank-app";
@@ -60,10 +71,15 @@ export function PaymentSheet({
   onClose,
   splits,
   toMember,
+  amountOverride,
+  pairwiseSummary,
+  onSubmitClaim,
 }: PaymentSheetProps) {
-  if (!open || splits.length === 0) return null;
+  if (!open || (splits.length === 0 && amountOverride === undefined)) {
+    return null;
+  }
 
-  const key = `${splits.map((s) => s.split.id).join(",")}:${toMember?.id ?? ""}:${toMember?.bank_bin ?? ""}`;
+  const key = `${splits.map((s) => s.split.id).join(",")}:${toMember?.id ?? ""}:${toMember?.bank_bin ?? ""}:${amountOverride ?? ""}`;
 
   return (
     <PaymentSheetContent
@@ -71,11 +87,16 @@ export function PaymentSheet({
       onClose={onClose}
       splits={splits}
       toMember={toMember}
+      amountOverride={amountOverride}
+      pairwiseSummary={pairwiseSummary}
+      onSubmitClaim={onSubmitClaim}
     />
   );
 }
 
-function getInitialPaymentMethod(bankBin: string | null | undefined): PaymentUiMethod {
+function getInitialPaymentMethod(
+  bankBin: string | null | undefined,
+): PaymentUiMethod {
   if (isMoMoBin(bankBin)) return "momo";
   if (isZaloPayBin(bankBin)) return "zalopay";
   return "bank";
@@ -85,10 +106,19 @@ function PaymentSheetContent({
   onClose,
   splits,
   toMember,
+  amountOverride,
+  pairwiseSummary,
+  onSubmitClaim,
 }: {
   onClose: () => void;
   splits: PaySplitItem[];
   toMember: RoomMember | undefined;
+  amountOverride?: number;
+  pairwiseSummary?: PairwiseSummaryInfo;
+  onSubmitClaim?: (params: {
+    paymentMethod: PaymentMethod;
+    methodDisplayLabel: string;
+  }) => Promise<{ error: string | null }>;
 }) {
   const isClient = useIsClient();
   const { room, isOnline, optimisticBatchUpdateSplitStatus } = useRoomData();
@@ -119,9 +149,13 @@ function PaymentSheetContent({
   }, []);
 
   const isBatch = splits.length > 1;
+  const isPairwise = Boolean(pairwiseSummary);
   const totalAmount = useMemo(
-    () => splits.reduce((sum, item) => sum + item.split.amount, 0),
-    [splits],
+    () =>
+      amountOverride !== undefined
+        ? amountOverride
+        : splits.reduce((sum, item) => sum + item.split.amount, 0),
+    [amountOverride, splits],
   );
 
   const storedAppCode = useMemo(() => {
@@ -139,6 +173,10 @@ function PaymentSheetContent({
   const senderAppCode = chosenAppCode ?? storedAppCode ?? "mb";
 
   const transferDesc = useMemo(() => {
+    if (isPairwise) {
+      const withRoom = sanitizeTransferText(`Bu tru ${room.name}`, 25);
+      return withRoom || "Bu tru cong no";
+    }
     if (splits.length === 1) {
       return sanitizeTransferText(`SOTRO ${splits[0].expense.title}`, 25);
     }
@@ -148,7 +186,7 @@ function PaymentSheetContent({
       return withRoom;
     }
     return sanitizeTransferText(baseText, 25);
-  }, [splits, room.name]);
+  }, [isPairwise, splits, room.name]);
 
   const selectedSenderBank = useMemo(
     () =>
@@ -311,7 +349,13 @@ function PaymentSheetContent({
   }
 
   async function handleClaimPayment(uiMethod: PaymentUiMethod) {
-    if (submitInFlightRef.current || submitting || splits.length === 0) return;
+    if (
+      submitInFlightRef.current ||
+      submitting ||
+      (splits.length === 0 && amountOverride === undefined)
+    ) {
+      return;
+    }
     if (!isOnline) {
       setError("Đang ngoại tuyến — cần có mạng để báo đã thanh toán.");
       return;
@@ -333,9 +377,22 @@ function PaymentSheetContent({
             : "Ngân hàng";
 
     const counterpartMemberId =
-      toMember?.id ?? splits[0].expense.paid_by;
+      toMember?.id ?? splits[0]?.expense.paid_by ?? "";
 
     try {
+      if (onSubmitClaim) {
+        const { error: claimErr } = await onSubmitClaim({
+          paymentMethod: dbPaymentMethod,
+          methodDisplayLabel,
+        });
+        if (claimErr) {
+          setError(claimErr);
+          return;
+        }
+        onClose();
+        return;
+      }
+
       const { error: batchErr, succeededIds } =
         await optimisticBatchUpdateSplitStatus({
           splitIds: splits.map((s) => s.split.id),
@@ -429,9 +486,11 @@ function PaymentSheetContent({
             {formatVND(totalAmount)}
           </p>
           <p className="mt-0.5 truncate text-xs text-slate-500">
-            {isBatch
-              ? `Thanh toán gộp ${splits.length} khoản chi`
-              : splits[0].expense.title}
+            {pairwiseSummary
+              ? `Đã bù trừ ${formatVND(pairwiseSummary.grossFromOwes)} - ${formatVND(pairwiseSummary.grossToOwes)}`
+              : isBatch
+                ? `Thanh toán gộp ${splits.length} khoản chi`
+                : (splits[0]?.expense.title ?? "")}
           </p>
         </div>
 
@@ -443,7 +502,11 @@ function PaymentSheetContent({
               onClick={() => setShowBatchDetails((prev) => !prev)}
               className="flex w-full items-center justify-between font-semibold text-[#0066D6]"
             >
-              <span>Gộp {splits.length} khoản chi</span>
+              <span>
+                {isPairwise
+                  ? `Chi tiết ${splits.length} khoản chiều bạn nợ`
+                  : `Gộp ${splits.length} khoản chi`}
+              </span>
               <span className="inline-flex items-center gap-1 text-[11px]">
                 {showBatchDetails ? "Thu gọn" : "Xem chi tiết"}
                 <ChevronDown
@@ -756,8 +819,8 @@ function PaymentSheetContent({
                   </a>
 
                   <p className="px-1 text-center text-xs leading-relaxed text-slate-500">
-                    MoMo không hỗ trợ điền sẵn thông tin chuyển tiền từ link
-                    web — hãy bấm Lưu ảnh QR rồi chọn Quét QR từ thư viện trong
+                    MoMo không hỗ trợ điền sẵn thông tin chuyển tiền từ link web
+                    — hãy bấm Lưu ảnh QR rồi chọn Quét QR từ thư viện trong
                     MoMo.
                   </p>
                 </div>
@@ -887,10 +950,16 @@ function PaymentSheetContent({
               <p className="mt-1 text-2xl font-bold text-emerald-700 tabular-nums">
                 {formatVND(totalAmount)}
               </p>
-              {isBatch && (
+              {isPairwise ? (
                 <p className="mt-1 text-xs text-slate-500">
-                  Thanh toán gộp {splits.length} khoản bằng tiền mặt
+                  Phần chênh lệch sau bù trừ 2 chiều bằng tiền mặt
                 </p>
+              ) : (
+                isBatch && (
+                  <p className="mt-1 text-xs text-slate-500">
+                    Thanh toán gộp {splits.length} khoản bằng tiền mặt
+                  </p>
+                )
               )}
             </div>
 

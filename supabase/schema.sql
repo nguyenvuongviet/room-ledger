@@ -4,7 +4,7 @@
 --   - 8 bảng (Rooms, Members, Cycles, Expenses, Splits, Transfers, Audit Logs, Push)
 --   - Indexes tối ưu truy vấn
 --   - Bảo mật RLS đầy đủ
---   - 8 hàm RPC (Tạo/Vào/Rời phòng, Ghi chi tiêu, Thanh toán từng khoản, Chốt kỳ, Push)
+--   - 12 hàm RPC (Dọn phòng trống, Tạo/Vào/Rời phòng, Ghi chi tiêu, Thanh toán, Bù trừ 2 chiều, Chốt kỳ, Push)
 --   - Realtime (REPLICA IDENTITY FULL + Publication an toàn không trùng lặp)
 -- ============================================================================
 
@@ -254,35 +254,6 @@ CREATE POLICY "Users manage own push subscriptions"
 -- 3. CÁC HÀM RPC (ATOMIC TRANSACTIONS)
 -- ==========================================
 
--- 3.0. Dọn vĩnh viễn các phòng trống (0 thành viên hoạt động) sau 30 ngày
-CREATE OR REPLACE FUNCTION public.cleanup_abandoned_rooms()
-RETURNS INTEGER
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = public
-AS $$
-DECLARE
-  v_deleted_count INTEGER;
-BEGIN
-  -- Xóa các phòng không còn thành viên nào (left_at IS NULL) và người rời cuối cùng đã rời > 30 ngày (hoặc phòng rỗng tạo > 30 ngày)
-  -- Toàn bộ members, cycles, expenses, splits, transfers, audit_logs tự động CASCADE xóa sạch
-  DELETE FROM public.rooms r
-  WHERE NOT EXISTS (
-    SELECT 1
-    FROM public.room_members rm
-    WHERE rm.room_id = r.id
-      AND rm.left_at IS NULL
-  )
-  AND COALESCE(
-    (SELECT MAX(rm.left_at) FROM public.room_members rm WHERE rm.room_id = r.id),
-    r.created_at
-  ) < now() - interval '30 days';
-
-  GET DIAGNOSTICS v_deleted_count = ROW_COUNT;
-  RETURN v_deleted_count;
-END;
-$$;
-
 -- 3.1. Dọn vĩnh viễn các phòng trống (0 thành viên hoạt động) sau 30 ngày
 CREATE OR REPLACE FUNCTION public.cleanup_abandoned_rooms()
 RETURNS INTEGER
@@ -426,7 +397,7 @@ BEGIN
 END;
 $$;
 
--- 3.3. Rời phòng an toàn (soft-leave + tự chuyển quyền admin)
+-- 3.4. Rời phòng an toàn (soft-leave + tự chuyển quyền admin)
 CREATE OR REPLACE FUNCTION public.leave_room(p_room_id UUID)
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -467,7 +438,7 @@ BEGIN
 END;
 $$;
 
--- 3.4. Ghi chi tiêu + chia tiền (tự confirmed cho người ứng) + lưu Audit Log
+-- 3.5. Ghi chi tiêu + chia tiền (tự confirmed cho người ứng) + lưu Audit Log
 CREATE OR REPLACE FUNCTION public.create_expense_with_splits(
   p_room_id UUID,
   p_paid_by UUID,
@@ -565,7 +536,7 @@ BEGIN
 END;
 $$;
 
--- 3.5. Cập nhật trạng thái thanh toán theo từng khoản (chỉ ghi log khi hoàn tác confirmed -> unpaid)
+-- 3.6. Cập nhật trạng thái thanh toán theo từng khoản (chỉ ghi log khi hoàn tác confirmed -> unpaid)
 CREATE OR REPLACE FUNCTION public.update_split_payment_status(
   p_split_id UUID,
   p_action TEXT,
@@ -667,7 +638,7 @@ BEGIN
 END;
 $$;
 
--- 3.5b. Xóa khoản chi an toàn (xóa cứng nếu < 10 phút, xóa mềm + Audit Log nếu > 10 phút)
+-- 3.7. Xóa khoản chi an toàn (xóa cứng nếu < 10 phút, xóa mềm + Audit Log nếu > 10 phút)
 CREATE OR REPLACE FUNCTION public.soft_delete_expense(p_expense_id UUID)
 RETURNS VOID
 LANGUAGE plpgsql
@@ -744,7 +715,172 @@ BEGIN
 END;
 $$;
 
--- 3.6. Chốt sổ kỳ & mở kỳ mới (dự phòng cho chế độ chốt kỳ)
+-- 3.8. Bù trừ & chốt công nợ theo cặp (Pairwise Netting) cho cả 2 chiều nợ (bao gồm cả hòa 0đ và hoàn lại)
+CREATE OR REPLACE FUNCTION public.settle_pairwise_net_splits(
+  p_room_id UUID,
+  p_counterpart_member_id UUID,
+  p_split_ids UUID[],
+  p_action TEXT, -- 'claim' | 'confirm' | 'revert'
+  p_payment_method TEXT DEFAULT NULL
+)
+RETURNS INTEGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_actor_member_id UUID;
+  v_now TIMESTAMPTZ := now();
+  v_updated_count INTEGER := 0;
+  v_actor_receivable BIGINT := 0;
+  v_actor_payable BIGINT := 0;
+  v_is_tie BOOLEAN := FALSE;
+BEGIN
+  IF p_split_ids IS NULL OR array_length(p_split_ids, 1) IS NULL THEN
+    RAISE EXCEPTION 'Danh sách khoản chia không được rỗng';
+  END IF;
+
+  SELECT id INTO v_actor_member_id
+  FROM public.room_members
+  WHERE room_id = p_room_id
+    AND user_id = auth.uid()
+    AND left_at IS NULL;
+
+  IF v_actor_member_id IS NULL THEN
+    RAISE EXCEPTION 'Bạn không thuộc phòng này';
+  END IF;
+
+  IF p_counterpart_member_id = v_actor_member_id THEN
+    RAISE EXCEPTION 'Không thể tự bù trừ công nợ với chính mình';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1
+    FROM public.room_members
+    WHERE id = p_counterpart_member_id
+      AND room_id = p_room_id
+  ) THEN
+    RAISE EXCEPTION 'Thành viên đối ứng không thuộc phòng này';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1
+    FROM unnest(p_split_ids) AS req_id
+    LEFT JOIN public.expense_splits s ON s.id = req_id
+    LEFT JOIN public.expenses e ON e.id = s.expense_id
+    WHERE s.id IS NULL
+      OR e.id IS NULL
+      OR e.room_id <> p_room_id
+      OR e.deleted_at IS NOT NULL
+      OR NOT (
+        (e.paid_by = p_counterpart_member_id AND s.member_id = v_actor_member_id)
+        OR (e.paid_by = v_actor_member_id AND s.member_id = p_counterpart_member_id)
+      )
+  ) THEN
+    RAISE EXCEPTION 'Phát hiện khoản chia không hợp lệ trong cặp bù trừ';
+  END IF;
+
+  SELECT
+    COALESCE(SUM(CASE WHEN e.paid_by = v_actor_member_id AND s.member_id = p_counterpart_member_id AND s.status <> 'confirmed' THEN s.amount ELSE 0 END), 0),
+    COALESCE(SUM(CASE WHEN e.paid_by = p_counterpart_member_id AND s.member_id = v_actor_member_id AND s.status <> 'confirmed' THEN s.amount ELSE 0 END), 0)
+  INTO v_actor_receivable, v_actor_payable
+  FROM public.expense_splits s
+  JOIN public.expenses e ON e.id = s.expense_id
+  WHERE s.id = ANY(p_split_ids);
+
+  IF v_actor_receivable = 0 AND v_actor_payable = 0 THEN
+    RAISE EXCEPTION 'Các khoản chia này đã được chốt trước đó';
+  END IF;
+
+  v_is_tie := (v_actor_receivable = v_actor_payable);
+
+  IF p_action = 'claim' THEN
+    IF NOT v_is_tie AND v_actor_payable < v_actor_receivable THEN
+      RAISE EXCEPTION 'Chỉ người đang nợ ròng mới có thể báo đã thanh toán bù trừ';
+    END IF;
+
+    IF EXISTS (
+      SELECT 1
+      FROM public.expense_splits s
+      WHERE s.id = ANY(p_split_ids)
+        AND s.status = 'claimed'
+    ) THEN
+      RAISE EXCEPTION 'Đã có yêu cầu bù trừ đang chờ xác nhận';
+    END IF;
+
+    -- Mark the complete split set as claimed so this becomes an immutable
+    -- settlement snapshot. New expenses stay unpaid and are handled later.
+    UPDATE public.expense_splits s
+    SET
+      status = 'claimed',
+      payment_method = CASE
+        WHEN s.member_id = v_actor_member_id
+          AND EXISTS (
+            SELECT 1
+            FROM public.expenses e
+            WHERE e.id = s.expense_id
+              AND e.paid_by = p_counterpart_member_id
+          )
+          THEN COALESCE(p_payment_method, CASE WHEN v_is_tie THEN 'cash' ELSE 'bank' END)
+        ELSE NULL
+      END,
+      paid_at = v_now
+    WHERE s.id = ANY(p_split_ids)
+      AND s.status = 'unpaid';
+
+    GET DIAGNOSTICS v_updated_count = ROW_COUNT;
+
+  ELSIF p_action = 'confirm' THEN
+    IF v_is_tie THEN
+      -- Trường hợp hòa 0đ: chỉ thành viên CÒN LẠI (không phải người vừa bấm claim) mới được xác nhận
+      IF NOT EXISTS (
+        SELECT 1
+        FROM public.expense_splits s
+        WHERE s.id = ANY(p_split_ids)
+          AND s.member_id = p_counterpart_member_id
+          AND s.status = 'claimed'
+      ) THEN
+        RAISE EXCEPTION 'Chỉ thành viên còn lại mới có thể xác nhận hoàn tất chốt hòa';
+      END IF;
+    ELSIF v_actor_receivable < v_actor_payable THEN
+      RAISE EXCEPTION 'Chỉ người nhận tiền ròng mới có thể xác nhận hoàn tất bù trừ';
+    END IF;
+
+    UPDATE public.expense_splits s
+    SET
+      status = 'confirmed',
+      payment_method = COALESCE(p_payment_method, s.payment_method, 'cash'),
+      paid_at = COALESCE(s.paid_at, v_now),
+      confirmed_at = v_now
+    WHERE s.id = ANY(p_split_ids)
+      AND s.status IN ('unpaid', 'claimed');
+
+    GET DIAGNOSTICS v_updated_count = ROW_COUNT;
+
+  ELSIF p_action = 'revert' THEN
+    UPDATE public.expense_splits s
+    SET
+      status = 'unpaid',
+      payment_method = NULL,
+      paid_at = NULL
+    WHERE s.id = ANY(p_split_ids)
+      AND s.status = 'claimed';
+
+    GET DIAGNOSTICS v_updated_count = ROW_COUNT;
+
+    IF v_updated_count = 0 THEN
+      RAISE EXCEPTION 'Không có khoản đang chờ duyệt để hoàn lại';
+    END IF;
+
+  ELSE
+    RAISE EXCEPTION 'Hành động bù trừ không hợp lệ';
+  END IF;
+
+  RETURN v_updated_count;
+END;
+$$;
+
+-- 3.9. Chốt sổ kỳ & mở kỳ mới (dự phòng cho chế độ chốt kỳ)
 CREATE OR REPLACE FUNCTION public.close_cycle_and_open_next(
   p_room_id UUID,
   p_next_cycle_name TEXT,
@@ -805,7 +941,7 @@ BEGIN
 END;
 $$;
 
--- 3.7. Tự động chuyển sang kỳ tháng mới theo giờ Việt Nam (UTC+7), chống tạo trùng nguyên tử
+-- 3.10. Tự động chuyển sang kỳ tháng mới theo giờ Việt Nam (UTC+7), chống tạo trùng nguyên tử
 CREATE OR REPLACE FUNCTION public.ensure_current_month_cycle(p_room_id UUID)
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -913,7 +1049,7 @@ BEGIN
 END;
 $$;
 
--- 3.8. Lấy danh sách thiết bị đích nhận Web Push trong cùng phòng
+-- 3.11. Lấy danh sách thiết bị đích nhận Web Push trong cùng phòng
 CREATE OR REPLACE FUNCTION public.get_room_push_subscriptions(
   p_room_id UUID,
   p_target_member_ids UUID[],
@@ -939,7 +1075,7 @@ AS $$
     AND (p_include_self OR rm.user_id <> auth.uid());
 $$;
 
--- 3.9. Tự dọn thiết bị Push đã tắt quyền hoặc hết hạn (HTTP 404/410)
+-- 3.12. Tự dọn thiết bị Push đã tắt quyền hoặc hết hạn (HTTP 404/410)
 CREATE OR REPLACE FUNCTION public.remove_expired_push_subscription(p_endpoint TEXT)
 RETURNS VOID
 LANGUAGE plpgsql

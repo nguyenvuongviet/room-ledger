@@ -17,17 +17,28 @@ export function useDailyAccordion(scopeKey = "", defaultOpenCount = 3) {
     dayKey: string,
     dayIndex: number,
     forceExpand = false,
+    defaultCollapsed = dayIndex >= defaultOpenCount,
   ): boolean {
     if (forceExpand) return false;
     const key = buildKey(dayKey);
     if (key in toggledDays) {
       return Boolean(toggledDays[key]);
     }
-    return dayIndex >= defaultOpenCount;
+    return defaultCollapsed;
   }
 
-  function toggleDay(dayKey: string, dayIndex: number, forceExpand = false) {
-    const currentlyCollapsed = isDayCollapsed(dayKey, dayIndex, forceExpand);
+  function toggleDay(
+    dayKey: string,
+    dayIndex: number,
+    forceExpand = false,
+    defaultCollapsed = dayIndex >= defaultOpenCount,
+  ) {
+    const currentlyCollapsed = isDayCollapsed(
+      dayKey,
+      dayIndex,
+      forceExpand,
+      defaultCollapsed,
+    );
     const key = buildKey(dayKey);
     setToggledDays((prev) => ({
       ...prev,

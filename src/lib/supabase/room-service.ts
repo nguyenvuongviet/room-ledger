@@ -16,6 +16,8 @@ import type {
   RoomInfo,
   RoomMember,
   SettlementCycle,
+  SettlementTransfer,
+  TransferStatus,
 } from "@/types";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
@@ -52,6 +54,7 @@ interface RoomSnapshotResult {
   cycles: SettlementCycle[];
   activeCycleId: string;
   expenses: ExpenseItem[] | null;
+  transfers: SettlementTransfer[];
   cyclePendingSummaries: Record<string, CyclePendingSummary>;
   monthlyTotalsByKey: Record<string, number>;
   rolledOver: boolean;
@@ -188,6 +191,23 @@ export async function fetchExpensesForCycle(
   };
 }
 
+export async function fetchTransfersForCycle(
+  supabase: SupabaseClient,
+  cycleId: string,
+): Promise<SettlementTransfer[]> {
+  if (!cycleId) return [];
+  const { data, error } = await supabase
+    .from("settlement_transfers")
+    .select(
+      "id, cycle_id, from_member_id, to_member_id, amount, transfer_code, status, proof_url, updated_at",
+    )
+    .eq("cycle_id", cycleId)
+    .order("updated_at", { ascending: false });
+
+  if (error || !data) return [];
+  return data as SettlementTransfer[];
+}
+
 export async function fetchRoomSnapshot(
   supabase: SupabaseClient,
   roomId: string,
@@ -249,11 +269,10 @@ export async function fetchRoomSnapshot(
     ? requestedCycleId!
     : (openCycle?.id ?? "");
 
-  const { expenses, error: expensesErr } = await fetchExpensesForCycle(
-    supabase,
-    roomId,
-    activeCycleId,
-  );
+  const [{ expenses, error: expensesErr }, transfers] = await Promise.all([
+    fetchExpensesForCycle(supabase, roomId, activeCycleId),
+    fetchTransfersForCycle(supabase, activeCycleId),
+  ]);
 
   const resolvedCurrentMemberId =
     options?.currentMemberId ??
@@ -273,6 +292,7 @@ export async function fetchRoomSnapshot(
     cycles: sortedCycles,
     activeCycleId,
     expenses,
+    transfers,
     cyclePendingSummaries,
     monthlyTotalsByKey,
     rolledOver,
@@ -348,6 +368,91 @@ export async function updateSplitPaymentStatus(
   });
   return {
     error: error ? error.message || "Không thể cập nhật trạng thái." : null,
+  };
+}
+
+function isMissingPairwiseRpcError(error: {
+  code?: string;
+  message?: string;
+}): boolean {
+  const msg = error.message ?? "";
+  return (
+    error.code === "PGRST202" ||
+    error.code === "42883" ||
+    (msg.includes("settle_pairwise_net_splits") &&
+      (msg.includes("schema cache") ||
+        msg.includes("Could not find") ||
+        msg.includes("does not exist")))
+  );
+}
+
+/**
+- Settles a pairwise net balance atomically via `settle_pairwise_net_splits`.
+- Never falls back to per-split writes because partial settlement would leave
+- the pair in an inconsistent state.
+ */
+export async function settlePairwiseNetSplits(
+  supabase: SupabaseClient,
+  params: {
+    roomId: string;
+    counterpartMemberId: string;
+    splitIds: string[];
+    action: "claim" | "confirm" | "revert";
+    paymentMethod?: PaymentMethod | null;
+  },
+): Promise<{ updatedCount: number; error: string | null }> {
+  if (params.splitIds.length === 0) {
+    return { updatedCount: 0, error: null };
+  }
+
+  const { data, error } = await supabase.rpc("settle_pairwise_net_splits", {
+    p_room_id: params.roomId,
+    p_counterpart_member_id: params.counterpartMemberId,
+    p_split_ids: params.splitIds,
+    p_action: params.action,
+    p_payment_method: params.paymentMethod ?? null,
+  });
+
+  if (!error) {
+    return {
+      updatedCount: typeof data === "number" ? data : params.splitIds.length,
+      error: null,
+    };
+  }
+
+  if (!isMissingPairwiseRpcError(error)) {
+    return {
+      updatedCount: 0,
+      error: error.message || "Không thể cập nhật bù trừ công nợ.",
+    };
+  }
+
+  return {
+    updatedCount: 0,
+    error:
+      "Cần cập nhật RPC settle_pairwise_net_splits trong Supabase trước khi chốt bù trừ.",
+  };
+}
+
+export async function updateLegacyTransferStatus(
+  supabase: SupabaseClient,
+  params: {
+    transferId: string;
+    status: TransferStatus;
+  },
+): Promise<{ error: string | null }> {
+  const { error } = await supabase
+    .from("settlement_transfers")
+    .update({
+      status: params.status,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", params.transferId);
+
+  return {
+    error: error
+      ? error.message || "Không thể cập nhật lệnh chuyển khoản."
+      : null,
   };
 }
 

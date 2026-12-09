@@ -384,6 +384,7 @@ function ExpenseSheetContent({ onClose }: { onClose: () => void }) {
 
       const result = await submitExpenseBatch({
         roomId,
+        roomName: room.name,
         paidBy,
         currentMemberId,
         currentMemberName: currentMember.display_name,

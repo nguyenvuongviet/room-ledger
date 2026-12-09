@@ -284,10 +284,16 @@ export function ExpenseDetailModal({
                             : ""}
                         </span>
                       ) : split.status === "claimed" ? (
-                        <span className="font-medium text-amber-600">
-                          Chờ duyệt ({formatPaymentMethod(split.payment_method)}
-                          )
-                        </span>
+                        split.payment_method ? (
+                          <span className="font-medium text-amber-600">
+                            Chờ duyệt (
+                            {formatPaymentMethod(split.payment_method)})
+                          </span>
+                        ) : (
+                          <span className="font-medium text-[#0066D6]">
+                            Đang bù trừ • Chờ xác nhận
+                          </span>
+                        )
                       ) : (
                         <span className="font-medium text-rose-600">
                           Chưa trả
@@ -334,44 +340,45 @@ export function ExpenseDetailModal({
                             </button>
                           )}
 
-                          {split.status === "claimed" && (
-                            <>
-                              <button
-                                type="button"
-                                title="Xác nhận đã nhận"
-                                aria-label="Xác nhận đã nhận"
-                                disabled={isBusy || !isOnline}
-                                onClick={() =>
-                                  void handleRunSplitAction(split, "confirm")
-                                }
-                                className="flex h-7 w-7 items-center justify-center rounded-full bg-emerald-500/12 text-emerald-600 ring-1 ring-emerald-500/25 transition-all hover:bg-emerald-500 hover:text-white active:scale-90 disabled:opacity-50"
-                              >
-                                {isBusy ? (
-                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                ) : (
-                                  <Check
+                          {split.status === "claimed" &&
+                            split.payment_method !== null && (
+                              <>
+                                <button
+                                  type="button"
+                                  title="Xác nhận đã nhận"
+                                  aria-label="Xác nhận đã nhận"
+                                  disabled={isBusy || !isOnline}
+                                  onClick={() =>
+                                    void handleRunSplitAction(split, "confirm")
+                                  }
+                                  className="flex h-7 w-7 items-center justify-center rounded-full bg-emerald-500/12 text-emerald-600 ring-1 ring-emerald-500/25 transition-all hover:bg-emerald-500 hover:text-white active:scale-90 disabled:opacity-50"
+                                >
+                                  {isBusy ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                  ) : (
+                                    <Check
+                                      className="h-3.5 w-3.5"
+                                      strokeWidth={2.5}
+                                    />
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  title="Chưa nhận được tiền"
+                                  aria-label="Chưa nhận được tiền"
+                                  disabled={isBusy || !isOnline}
+                                  onClick={() =>
+                                    void handleRunSplitAction(split, "reset")
+                                  }
+                                  className="flex h-7 w-7 items-center justify-center rounded-full bg-rose-500/10 text-rose-600 ring-1 ring-rose-500/20 transition-all hover:bg-rose-500 hover:text-white active:scale-90 disabled:opacity-50"
+                                >
+                                  <RotateCcw
                                     className="h-3.5 w-3.5"
-                                    strokeWidth={2.5}
+                                    strokeWidth={2.25}
                                   />
-                                )}
-                              </button>
-                              <button
-                                type="button"
-                                title="Chưa nhận được tiền"
-                                aria-label="Chưa nhận được tiền"
-                                disabled={isBusy || !isOnline}
-                                onClick={() =>
-                                  void handleRunSplitAction(split, "reset")
-                                }
-                                className="flex h-7 w-7 items-center justify-center rounded-full bg-rose-500/10 text-rose-600 ring-1 ring-rose-500/20 transition-all hover:bg-rose-500 hover:text-white active:scale-90 disabled:opacity-50"
-                              >
-                                <RotateCcw
-                                  className="h-3.5 w-3.5"
-                                  strokeWidth={2.25}
-                                />
-                              </button>
-                            </>
-                          )}
+                                </button>
+                              </>
+                            )}
 
                           {split.status === "confirmed" && (
                             <button
@@ -415,27 +422,29 @@ export function ExpenseDetailModal({
                             </button>
                           )}
 
-                          {isMe && split.status === "claimed" && (
-                            <button
-                              type="button"
-                              title="Hoàn tác báo nhầm"
-                              aria-label="Hoàn tác báo nhầm"
-                              disabled={isBusy || !isOnline}
-                              onClick={() =>
-                                void handleRunSplitAction(split, "reset")
-                              }
-                              className="flex h-7 w-7 items-center justify-center rounded-full bg-slate-100 text-slate-500 ring-1 ring-slate-200/80 transition-all hover:bg-rose-50 hover:text-rose-600 active:scale-90 disabled:opacity-50"
-                            >
-                              {isBusy ? (
-                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                              ) : (
-                                <RotateCcw
-                                  className="h-3.5 w-3.5"
-                                  strokeWidth={2.25}
-                                />
-                              )}
-                            </button>
-                          )}
+                          {isMe &&
+                            split.status === "claimed" &&
+                            split.payment_method !== null && (
+                              <button
+                                type="button"
+                                title="Hoàn tác báo nhầm"
+                                aria-label="Hoàn tác báo nhầm"
+                                disabled={isBusy || !isOnline}
+                                onClick={() =>
+                                  void handleRunSplitAction(split, "reset")
+                                }
+                                className="flex h-7 w-7 items-center justify-center rounded-full bg-slate-100 text-slate-500 ring-1 ring-slate-200/80 transition-all hover:bg-rose-50 hover:text-rose-600 active:scale-90 disabled:opacity-50"
+                              >
+                                {isBusy ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                  <RotateCcw
+                                    className="h-3.5 w-3.5"
+                                    strokeWidth={2.25}
+                                  />
+                                )}
+                              </button>
+                            )}
                         </>
                       )}
                     </div>

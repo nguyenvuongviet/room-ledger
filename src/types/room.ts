@@ -120,6 +120,39 @@ export interface ReceivableGroupByDebtor {
   pendingTotal: number;
 }
 
+export interface PairwiseNetDebt {
+  fromMemberId: string;
+  fromMember: RoomMember | undefined;
+  toMemberId: string;
+  toMember: RoomMember | undefined;
+  grossFromOwes: number;
+  grossToOwes: number;
+  netAmount: number;
+  isTwoWayOffset: boolean;
+  isTie: boolean;
+  splitIdsToSettle: string[];
+  fromSplitIds: string[];
+  toSplitIds: string[];
+  fromPayItems: PaySplitItem[];
+  toPayItems: PaySplitItem[];
+  claimedCount: number;
+  unpaidCount: number;
+}
+
+export type TransferStatus = "pending" | "claimed" | "confirmed";
+
+export interface SettlementTransfer {
+  id: string;
+  cycle_id: string;
+  from_member_id: string;
+  to_member_id: string;
+  amount: number;
+  transfer_code: string;
+  status: TransferStatus;
+  proof_url: string | null;
+  updated_at: string;
+}
+
 export interface YearMonth {
   year: number;
   month: number; // 1..12
@@ -133,6 +166,7 @@ export interface RoomInitialData {
   cycles: SettlementCycle[];
   activeCycleId: string;
   expenses: ExpenseItem[];
+  transfers?: SettlementTransfer[];
   cyclePendingSummaries: Record<string, CyclePendingSummary>;
   monthlyTotalsByKey: Record<string, number>;
 }
