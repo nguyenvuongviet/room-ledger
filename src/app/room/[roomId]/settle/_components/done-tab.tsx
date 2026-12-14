@@ -1,7 +1,6 @@
 "use client";
 
 import { DailyGroupSection } from "@/components/ui/daily-group-section";
-import { LoadMoreButton } from "@/components/ui/load-more-button";
 import {
   SearchFilterBar,
   type FilterChipOption,
@@ -27,7 +26,7 @@ import type {
   RoomMember,
 } from "@/types";
 import { ChevronRight } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 type DoneDirectionFilter = "all" | "in" | "out";
 
@@ -59,8 +58,8 @@ interface DoneTabProps {
 }
 
 /**
- * Tab "Đã xong" — search + combined direction/category chips, completion-time sorting,
- * 15/page incremental loading, and Vietnam-time Daily Accordion cards.
+ * Tab "Đã xong" — search + direction/category chips, completion-time sorting,
+ * and infinite loading by complete Vietnam-time days.
  */
 export function DoneTab({
   selectedCycleId,
@@ -121,24 +120,13 @@ export function DoneTab({
   ]);
 
   const resetKey = `${selectedCycleId}|${directionFilter}|${groupFilter}|${normalizedSearch}`;
-  const { visibleCount, remainingCount, loadMore } = usePagination(
-    filteredDoneItems.length,
-    resetKey,
-    15,
-  );
   const { isDayCollapsed, toggleDay } = useDailyAccordion(
     `${selectedCycleId}:done`,
     0,
   );
-
-  const visibleDoneItems = useMemo(
-    () => filteredDoneItems.slice(0, visibleCount),
-    [filteredDoneItems, visibleCount],
-  );
-
-  const dailyGroups = useMemo(() => {
+  const allDailyGroups = useMemo(() => {
     const grouped = groupItemsByVNDay(
-      visibleDoneItems,
+      filteredDoneItems,
       ({ split, expense }) => getDoneItemTimestampIso(split, expense),
       todayVnParts,
     );
@@ -154,7 +142,31 @@ export function DoneTab({
       }
       return { ...group, inTotal, outTotal };
     });
-  }, [visibleDoneItems, todayVnParts, currentMemberId]);
+  }, [filteredDoneItems, todayVnParts, currentMemberId]);
+  const { visibleCount, remainingCount, loadMore } = usePagination(
+    allDailyGroups.length,
+    resetKey,
+    3,
+  );
+  const dailyGroups = useMemo(
+    () => allDailyGroups.slice(0, visibleCount),
+    [allDailyGroups, visibleCount],
+  );
+  const loadMoreSentinelRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const sentinel = loadMoreSentinelRef.current;
+    if (!sentinel || remainingCount <= 0) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) loadMore();
+      },
+      { rootMargin: "240px 0px" },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [loadMore, remainingCount]);
 
   const chips: FilterChipOption[] = [
     {
@@ -325,11 +337,13 @@ export function DoneTab({
             );
           })}
 
-          <LoadMoreButton
-            remainingCount={remainingCount}
-            unitLabel="giao dịch"
-            onClick={loadMore}
-          />
+          {remainingCount > 0 && (
+            <div
+              ref={loadMoreSentinelRef}
+              className="h-6"
+              aria-label="Đang chờ tải các ngày cũ hơn"
+            />
+          )}
         </div>
       )}
     </div>

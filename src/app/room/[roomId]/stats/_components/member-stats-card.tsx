@@ -14,6 +14,7 @@ interface MemberStatsCardProps {
   rows: MemberStatRow[];
   maxPaid: number;
   currentMemberId: string;
+  onSelectMember: (member: RoomMember) => void;
 }
 
 /**
@@ -23,6 +24,7 @@ export function MemberStatsCard({
   rows,
   maxPaid,
   currentMemberId,
+  onSelectMember,
 }: MemberStatsCardProps) {
   return (
     <section className="glass-card p-5">
@@ -35,9 +37,12 @@ export function MemberStatsCard({
         {rows.map(({ member, paid, used }) => {
           const barPct = Math.round((paid / maxPaid) * 100);
           return (
-            <div
+            <button
               key={member.id}
-              className="rounded-2xl border border-white/80 bg-white/60 p-3"
+              type="button"
+              onClick={() => onSelectMember(member)}
+              aria-label={`Xem các khoản chi có ${formatMemberName(member, currentMemberId)}, gồm khoản đã ứng và khoản được chia`}
+              className="w-full rounded-2xl border border-white/80 bg-white/60 p-3 text-left transition-colors hover:bg-white/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 active:scale-[0.99]"
             >
               <div className="flex items-center justify-between text-xs">
                 <span className="font-bold text-slate-900">
@@ -59,7 +64,7 @@ export function MemberStatsCard({
                   {formatVND(used)}
                 </span>
               </div>
-            </div>
+            </button>
           );
         })}
       </div>

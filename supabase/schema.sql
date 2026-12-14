@@ -780,6 +780,14 @@ BEGIN
     RAISE EXCEPTION 'Phát hiện khoản chia không hợp lệ trong cặp bù trừ';
   END IF;
 
+  -- Serialize concurrent actions on the same settlement snapshot so a pair
+  -- cannot be partially claimed/confirmed by overlapping requests.
+  PERFORM s.id
+  FROM public.expense_splits s
+  WHERE s.id = ANY(p_split_ids)
+  ORDER BY s.id
+  FOR UPDATE;
+
   SELECT
     COALESCE(SUM(CASE WHEN e.paid_by = v_actor_member_id AND s.member_id = p_counterpart_member_id AND s.status <> 'confirmed' THEN s.amount ELSE 0 END), 0),
     COALESCE(SUM(CASE WHEN e.paid_by = p_counterpart_member_id AND s.member_id = v_actor_member_id AND s.status <> 'confirmed' THEN s.amount ELSE 0 END), 0)
@@ -830,6 +838,10 @@ BEGIN
 
     GET DIAGNOSTICS v_updated_count = ROW_COUNT;
 
+    IF v_updated_count <> cardinality(p_split_ids) THEN
+      RAISE EXCEPTION 'Các khoản bù trừ đã thay đổi. Vui lòng tải lại trước khi thử lại';
+    END IF;
+
   ELSIF p_action = 'confirm' THEN
     IF v_is_tie THEN
       -- Trường hợp hòa 0đ: chỉ thành viên CÒN LẠI (không phải người vừa bấm claim) mới được xác nhận
@@ -842,8 +854,19 @@ BEGIN
       ) THEN
         RAISE EXCEPTION 'Chỉ thành viên còn lại mới có thể xác nhận hoàn tất chốt hòa';
       END IF;
-    ELSIF v_actor_receivable < v_actor_payable THEN
-      RAISE EXCEPTION 'Chỉ người nhận tiền ròng mới có thể xác nhận hoàn tất bù trừ';
+    ELSE
+      IF v_actor_receivable < v_actor_payable THEN
+        RAISE EXCEPTION 'Chỉ người nhận tiền ròng mới có thể xác nhận hoàn tất bù trừ';
+      END IF;
+      IF NOT EXISTS (
+        SELECT 1
+        FROM public.expense_splits s
+        WHERE s.id = ANY(p_split_ids)
+          AND s.member_id = p_counterpart_member_id
+          AND s.status = 'claimed'
+      ) THEN
+        RAISE EXCEPTION 'Chỉ xác nhận sau khi người nợ ròng báo đã chuyển tiền';
+      END IF;
     END IF;
 
     UPDATE public.expense_splits s
@@ -856,6 +879,10 @@ BEGIN
       AND s.status IN ('unpaid', 'claimed');
 
     GET DIAGNOSTICS v_updated_count = ROW_COUNT;
+
+    IF v_updated_count <> cardinality(p_split_ids) THEN
+      RAISE EXCEPTION 'Không thể chốt đủ cả hai chiều công nợ. Vui lòng tải lại';
+    END IF;
 
   ELSIF p_action = 'revert' THEN
     UPDATE public.expense_splits s

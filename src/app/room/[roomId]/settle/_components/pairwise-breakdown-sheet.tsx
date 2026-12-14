@@ -68,7 +68,6 @@ export function PairwiseBreakdownSheet({
   onRevertPairwise,
   onOpenExpenseDetail,
 }: PairwiseBreakdownSheetProps) {
-  const [confirming, setConfirming] = useState(false);
   const [expandedDirections, setExpandedDirections] = useState({
     from: false,
     to: false,
@@ -382,73 +381,45 @@ export function PairwiseBreakdownSheet({
             {/* Case 3: Receiver (isToMe) */}
             {!pair.isTie &&
               isToMe &&
-              (!confirming ? (
-                <div
-                  className={`grid gap-2.5 ${
-                    counterpartHasClaimed ? "grid-cols-2" : "grid-cols-1"
-                  }`}
-                >
-                  {counterpartHasClaimed && (
-                    <button
-                      type="button"
-                      disabled={!isOnline || isAnyBusy}
-                      onClick={() => void onRevertPairwise(pair)}
-                      className="inline-flex items-center justify-center gap-1.5 rounded-2xl border border-rose-200/90 bg-rose-50/75 px-3 py-3 text-xs font-semibold text-rose-600 transition-all hover:bg-rose-100/70 active:scale-[0.98] disabled:opacity-50"
-                    >
-                      {isBusyThis ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <RotateCcw className="h-3.5 w-3.5" />
-                      )}
-                      <span>Chưa nhận • Hoàn lại</span>
-                    </button>
-                  )}
-
+              (counterpartHasClaimed ? (
+                <div className="grid grid-cols-2 gap-2.5">
                   <button
                     type="button"
                     disabled={!isOnline || isAnyBusy}
-                    onClick={() => setConfirming(true)}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-2xl bg-linear-to-r from-emerald-600 to-teal-600 px-4 py-3 text-sm font-semibold text-white shadow-md shadow-emerald-600/20 ring-1 ring-inset ring-white/20 transition-all hover:brightness-105 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
+                    onClick={() => void onRevertPairwise(pair)}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-2xl border border-rose-200/90 bg-rose-50/75 px-3 py-3 text-xs font-semibold text-rose-600 transition-all hover:bg-rose-100/70 active:scale-[0.98] disabled:opacity-50"
                   >
-                    <Check className="h-4 w-4" />
+                    {isBusyThis ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <RotateCcw className="h-3.5 w-3.5" />
+                    )}
+                    <span>Chưa nhận • Hoàn lại</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!isOnline || isAnyBusy}
+                    onClick={() => void onConfirmPairwise(pair)}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-2xl bg-linear-to-r from-emerald-600 to-teal-600 px-3 py-3 text-xs font-semibold text-white shadow-md shadow-emerald-600/20 ring-1 ring-inset ring-white/20 transition-all hover:brightness-105 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {isBusyThis ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Check className="h-3.5 w-3.5" />
+                    )}
                     <span>
-                      {counterpartHasClaimed
-                        ? "Đã nhận tiền"
-                        : `Chốt đã nhận ${formatVND(pair.netAmount)}`}
+                      Đã nhận {formatVND(pair.netAmount)} · Chốt{" "}
+                      {pair.splitIdsToSettle.length} khoản
                     </span>
                   </button>
                 </div>
               ) : (
-                <div className="space-y-2.5">
-                  <p className="text-center text-xs font-medium text-slate-700">
-                    Xác nhận đã nhận đủ{" "}
-                    <strong className="text-emerald-600 tabular-nums">
-                      {formatVND(pair.netAmount)}
-                    </strong>{" "}
-                    và đóng <strong>{pair.splitIdsToSettle.length}</strong>{" "}
-                    khoản?
-                  </p>
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      disabled={isBusyThis}
-                      onClick={() => setConfirming(false)}
-                      className="rounded-xl border border-slate-200 bg-white py-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
-                    >
-                      Quay lại
-                    </button>
-                    <button
-                      type="button"
-                      disabled={!isOnline || isBusyThis}
-                      onClick={() => void onConfirmPairwise(pair)}
-                      className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-linear-to-r from-emerald-600 to-teal-600 py-2.5 text-xs font-semibold text-white shadow-sm disabled:opacity-50"
-                    >
-                      {isBusyThis && (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      )}
-                      <span>Xác nhận chốt</span>
-                    </button>
-                  </div>
+                <div className="flex items-center gap-2 rounded-2xl bg-amber-500/12 px-3.5 py-3 text-xs font-semibold text-amber-800 ring-1 ring-inset ring-amber-400/30">
+                  <Clock className="h-4 w-4 shrink-0" />
+                  <span>
+                    Chờ {counterpartName} báo đã chuyển{" "}
+                    {formatVND(pair.netAmount)}
+                  </span>
                 </div>
               ))}
           </div>

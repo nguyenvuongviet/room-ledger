@@ -7,7 +7,7 @@ import {
   useEffect,
   useMemo,
   useRef,
-  useState,
+  useSyncExternalStore,
   type ReactNode,
 } from "react";
 
@@ -15,6 +15,39 @@ const MUSIC_SRC = "/music/ambient.mp3";
 const TARGET_VOLUME = 0.35;
 const FADE_IN_MS = 350;
 const FADE_OUT_MS = 250;
+const MUSIC_PREFERENCE_KEY = "sotro_ambient_music_enabled";
+const MUSIC_PREFERENCE_EVENT = "sotro:music-preference-change";
+
+function readMusicPreference(): boolean {
+  try {
+    const saved = window.localStorage.getItem(MUSIC_PREFERENCE_KEY);
+    return saved === null || saved === "true";
+  } catch {
+    return true;
+  }
+}
+
+function subscribeMusicPreference(onChange: () => void) {
+  window.addEventListener("storage", onChange);
+  window.addEventListener(MUSIC_PREFERENCE_EVENT, onChange);
+  return () => {
+    window.removeEventListener("storage", onChange);
+    window.removeEventListener(MUSIC_PREFERENCE_EVENT, onChange);
+  };
+}
+
+function saveMusicPreference(enabled: boolean) {
+  try {
+    window.localStorage.setItem(MUSIC_PREFERENCE_KEY, String(enabled));
+  } catch {
+    // Playback still follows the current session if storage is unavailable.
+  }
+  window.dispatchEvent(new Event(MUSIC_PREFERENCE_EVENT));
+}
+
+function getServerMusicPreference() {
+  return true;
+}
 
 interface MusicContextValue {
   isEnabled: boolean;
@@ -24,11 +57,14 @@ interface MusicContextValue {
 const MusicContext = createContext<MusicContextValue | null>(null);
 
 /**
- * Always starts enabled whenever the web app opens;
- * users can mute/unmute for the current session via the 1-tap header toggle.
+ * Starts enabled on first use, then restores each device's saved preference.
  */
 export function MusicProvider({ children }: { children: ReactNode }) {
-  const [isEnabled, setIsEnabled] = useState(true);
+  const isEnabled = useSyncExternalStore(
+    subscribeMusicPreference,
+    readMusicPreference,
+    getServerMusicPreference,
+  );
 
   const isEnabledRef = useRef(true);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -102,7 +138,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
       isPlayingPendingRef.current = false;
       clearUnlockListeners();
       isEnabledRef.current = false;
-      setIsEnabled(false);
+      saveMusicPreference(false);
     };
 
     audioRef.current = audio;
@@ -181,7 +217,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
         }
         clearUnlockListeners();
         isEnabledRef.current = false;
-        setIsEnabled(false);
+        saveMusicPreference(false);
       });
   }, [clearUnlockListeners, fadeVolume, getOrCreateAudio]);
 
@@ -201,19 +237,10 @@ export function MusicProvider({ children }: { children: ReactNode }) {
     });
   }, [cancelFade, clearUnlockListeners, fadeVolume]);
 
-  const setMusicEnabled = useCallback(
-    (next: boolean) => {
-      isEnabledRef.current = next;
-      setIsEnabled(next);
-      if (next) {
-        // Bật tắt nhạc nền
-        startPlayback();
-      } else {
-        stopPlayback();
-      }
-    },
-    [startPlayback, stopPlayback],
-  );
+  const setMusicEnabled = useCallback((next: boolean) => {
+    isEnabledRef.current = next;
+    saveMusicPreference(next);
+  }, []);
 
   const toggleMusic = useCallback(() => {
     setMusicEnabled(!isEnabledRef.current);
@@ -223,10 +250,14 @@ export function MusicProvider({ children }: { children: ReactNode }) {
     startPlaybackRef.current = startPlayback;
   }, [startPlayback]);
 
-  // Bật tắt nhạc nền
   useEffect(() => {
-    startPlayback();
-  }, [startPlayback]);
+    isEnabledRef.current = isEnabled;
+    if (isEnabled) {
+      startPlayback();
+    } else {
+      stopPlayback();
+    }
+  }, [isEnabled, startPlayback, stopPlayback]);
 
   useEffect(() => {
     if (typeof navigator === "undefined" || !("mediaSession" in navigator)) {

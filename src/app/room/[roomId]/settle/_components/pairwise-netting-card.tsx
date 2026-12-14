@@ -14,7 +14,6 @@ import {
   Clock,
   Loader2,
   RotateCcw,
-  X
 } from "lucide-react";
 import { useState } from "react";
 import { PairwiseBreakdownSheet } from "./pairwise-breakdown-sheet";
@@ -58,9 +57,6 @@ export function PairwiseNettingCard({
   onOpenExpenseDetail,
 }: PairwiseNettingCardProps) {
   const [internalSelectedKey, setInternalSelectedKey] = useState<string | null>(
-    null,
-  );
-  const [confirmingPairKey, setConfirmingPairKey] = useState<string | null>(
     null,
   );
   const [showOtherPairs, setShowOtherPairs] = useState(false);
@@ -162,7 +158,6 @@ export function PairwiseNettingCard({
                 (item) => item.split.status === "unpaid",
               );
 
-              const isConfirmingThis = confirmingPairKey === pairKey;
               const isBusyThis = busyKey === `pair:${pairKey}`;
               const isAnyBusy = busyKey !== null;
 
@@ -335,57 +330,29 @@ export function PairwiseNettingCard({
 
                       {!pair.isTie &&
                         isToMe &&
-                        (!isConfirmingThis ? (
+                        (counterpartHasClaimed ? (
                           <>
-                            {counterpartHasClaimed && (
-                              <button
-                                type="button"
-                                disabled={!isOnline || isAnyBusy}
-                                onClick={() => void onRevertPairwise(pair)}
-                                aria-label="Chưa nhận được tiền — Hoàn lại"
-                                title="Chưa nhận được tiền — Hoàn lại"
-                                className="flex h-9 w-9 items-center justify-center rounded-full bg-rose-500/12 text-rose-600 ring-1 ring-inset ring-rose-500/20 transition-all hover:bg-rose-500/20 active:scale-[0.95] disabled:opacity-50"
-                              >
-                                {isBusyThis ? (
-                                  <Loader2 className="h-4 w-4 animate-spin" />
-                                ) : (
-                                  <RotateCcw className="h-4 w-4" />
-                                )}
-                              </button>
-                            )}
                             <button
                               type="button"
                               disabled={!isOnline || isAnyBusy}
-                              onClick={() => setConfirmingPairKey(pairKey)}
+                              onClick={() => void onRevertPairwise(pair)}
+                              aria-label="Chưa nhận được tiền — Hoàn lại"
+                              title="Chưa nhận được tiền — Hoàn lại"
+                              className="flex h-9 w-9 items-center justify-center rounded-full bg-rose-500/12 text-rose-600 ring-1 ring-inset ring-rose-500/20 transition-all hover:bg-rose-500/20 active:scale-[0.95] disabled:opacity-50"
+                            >
+                              {isBusyThis ? (
+                                <Loader2 className="h-4 w-4 animate-spin" />
+                              ) : (
+                                <RotateCcw className="h-4 w-4" />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!isOnline || isAnyBusy}
+                              onClick={() => void onConfirmPairwise(pair)}
                               aria-label="Xác nhận đã nhận"
-                              title="Xác nhận đã nhận"
+                              title={`Xác nhận đã nhận ${formatVND(pair.netAmount)}`}
                               className="flex h-9 w-9 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-600 ring-1 ring-inset ring-emerald-500/25 transition-all hover:bg-emerald-500/25 active:scale-[0.95] disabled:opacity-50"
-                            >
-                              <Check className="h-4 w-4 stroke-[2.5]" />
-                            </button>
-                          </>
-                        ) : (
-                          <>
-                            <button
-                              type="button"
-                              disabled={isBusyThis}
-                              onClick={() => setConfirmingPairKey(null)}
-                              aria-label="Hủy xác nhận"
-                              title="Hủy xác nhận"
-                              className="flex h-9 w-9 items-center justify-center rounded-full bg-slate-100 text-slate-600 transition-all hover:bg-slate-200 active:scale-[0.95]"
-                            >
-                              <X className="h-4 w-4" />
-                            </button>
-                            <button
-                              type="button"
-                              disabled={!isOnline || isBusyThis}
-                              onClick={async () => {
-                                await onConfirmPairwise(pair);
-                                setConfirmingPairKey(null);
-                              }}
-                              aria-label="Chốt đã nhận"
-                              title="Chốt đã nhận"
-                              className="flex h-9 w-9 items-center justify-center rounded-full bg-emerald-600 text-white shadow-sm shadow-emerald-600/25 transition-all hover:bg-emerald-700 active:scale-[0.95] disabled:opacity-50"
                             >
                               {isBusyThis ? (
                                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -394,6 +361,11 @@ export function PairwiseNettingCard({
                               )}
                             </button>
                           </>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/12 px-2.5 py-1 text-[11px] font-semibold text-amber-800">
+                            <Clock className="h-3 w-3 shrink-0" />
+                            <span>Chờ {counterpartName} chuyển</span>
+                          </span>
                         ))}
                     </div>
                   </div>

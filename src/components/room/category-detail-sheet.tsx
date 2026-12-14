@@ -36,6 +36,11 @@ interface CategoryDetailSheetProps {
   group:
     | (ExpenseGroupDef & { amount: number; count: number; pct: number })
     | null;
+  title?: string;
+  summaryAmount?: number;
+  summaryCaption?: string;
+  amountByExpenseId?: ReadonlyMap<string, number>;
+  amountCaption?: string;
   expenses: ExpenseItem[];
   members: RoomMember[];
   currentMemberId: string;
@@ -46,6 +51,11 @@ interface CategoryDetailSheetProps {
 
 export function CategoryDetailSheet({
   group,
+  title,
+  summaryAmount,
+  summaryCaption,
+  amountByExpenseId,
+  amountCaption,
   expenses,
   members,
   currentMemberId,
@@ -53,17 +63,23 @@ export function CategoryDetailSheet({
   onClose,
   onSelectExpense,
 }: CategoryDetailSheetProps) {
-  const resetKey = group ? `${group.id}|${monthLabel}` : "";
+  const sheetTitle = title ?? group?.label;
+  const resetKey = sheetTitle ? `${sheetTitle}|${monthLabel}` : "";
   const { visibleCount, remainingCount, loadMore } = usePagination(
     expenses.length,
     resetKey,
     CATEGORY_PAGE_SIZE,
   );
 
-  if (!group) return null;
+  if (!sheetTitle) return null;
 
   const visibleExpenses = expenses.slice(0, visibleCount);
   const memberMap = new Map(members.map((m) => [m.id, m]));
+  const displayedSummaryAmount =
+    summaryAmount ??
+    group?.amount ??
+    expenses.reduce((sum, expense) => sum + expense.total_amount, 0);
+  const fallbackIconClass = "bg-slate-100 text-slate-600";
 
   return (
     <div
@@ -92,23 +108,32 @@ export function CategoryDetailSheet({
         <div className="mb-4 flex shrink-0 items-center justify-between gap-3 rounded-2xl border border-slate-200/70 bg-white/80 p-3.5">
           <div className="flex min-w-0 items-center gap-3">
             <span
-              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl ${group.bgClass} ${group.colorClass}`}
+              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl ${group ? `${group.bgClass} ${group.colorClass}` : fallbackIconClass}`}
             >
-              <ExpenseGroupIcon groupId={group.id} className="h-5 w-5" />
+              <ExpenseGroupIcon
+                groupId={group?.id ?? "other"}
+                className="h-5 w-5"
+              />
             </span>
             <div className="min-w-0">
               <h3 className="truncate text-sm font-bold text-slate-900">
-                {group.label}
+                {sheetTitle}
               </h3>
               <p className="mt-0.5 text-xs text-slate-500">
-                {monthLabel} • {expenses.length} khoản ({group.pct}%)
+                {monthLabel} • {expenses.length} khoản
+                {group ? ` (${group.pct}%)` : ""}
               </p>
             </div>
           </div>
 
-          <p className="shrink-0 text-base font-bold text-slate-900 tabular-nums">
-            {formatVND(group.amount)}
-          </p>
+          <div className="shrink-0 text-right">
+            <p className="text-base font-bold text-slate-900 tabular-nums">
+              {formatVND(displayedSummaryAmount)}
+            </p>
+            {summaryCaption && (
+              <p className="text-[10px] text-slate-400">{summaryCaption}</p>
+            )}
+          </div>
         </div>
 
         {/* Scrollable Expense List */}
@@ -116,12 +141,17 @@ export function CategoryDetailSheet({
           {expenses.length === 0 ? (
             <div className="flex flex-col items-center justify-center rounded-2xl border border-slate-100 bg-white/70 px-5 py-10 text-center">
               <span
-                className={`mb-2.5 flex h-11 w-11 items-center justify-center rounded-2xl ${group.bgClass} ${group.colorClass}`}
+                className={`mb-2.5 flex h-11 w-11 items-center justify-center rounded-2xl ${group ? `${group.bgClass} ${group.colorClass}` : fallbackIconClass}`}
               >
-                <ExpenseGroupIcon groupId={group.id} className="h-5 w-5" />
+                <ExpenseGroupIcon
+                  groupId={group?.id ?? "other"}
+                  className="h-5 w-5"
+                />
               </span>
               <p className="text-sm font-semibold text-slate-700">
-                Chưa có khoản chi nào trong nhóm này
+                {group
+                  ? "Chưa có khoản chi nào trong nhóm này"
+                  : "Chưa có khoản chi phù hợp"}
               </p>
             </div>
           ) : (
@@ -209,9 +239,19 @@ export function CategoryDetailSheet({
                       </div>
 
                       <div className="flex shrink-0 items-center gap-1.5">
-                        <p className="text-sm font-bold text-slate-900 tabular-nums">
-                          {formatVND(exp.total_amount)}
-                        </p>
+                        <div className="text-right">
+                          <p className="text-sm font-bold text-slate-900 tabular-nums">
+                            {formatVND(
+                              amountByExpenseId?.get(exp.id) ??
+                                exp.total_amount,
+                            )}
+                          </p>
+                          {amountCaption && (
+                            <p className="text-[10px] text-slate-400">
+                              {amountCaption}
+                            </p>
+                          )}
+                        </div>
                         {onSelectExpense && (
                           <ChevronRight className="h-4 w-4 text-slate-300" />
                         )}

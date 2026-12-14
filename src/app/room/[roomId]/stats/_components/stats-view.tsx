@@ -27,6 +27,13 @@ import { CategoryBreakdownCard } from "./category-breakdown-card";
 import { MemberStatsCard } from "./member-stats-card";
 import { TrendChartCard, type TrendBarItem } from "./trend-chart-card";
 
+type StatsDetailSelection =
+  | { kind: "room-total" }
+  | { kind: "my-share" }
+  | { kind: "my-paid" }
+  | { kind: "category"; groupId: ExpenseGroupId }
+  | { kind: "member-involved"; memberId: string };
+
 /**
  * Thống kê (StatsView) — Monthly spending analytics synced to selected cycle.
  */
@@ -53,9 +60,8 @@ export function StatsView() {
     cycleId: string;
     ym: YearMonth;
   } | null>(null);
-  const [selectedGroupId, setSelectedGroupId] = useState<ExpenseGroupId | null>(
-    null,
-  );
+  const [selectedDetail, setSelectedDetail] =
+    useState<StatsDetailSelection | null>(null);
   const [payContext, setPayContext] = useState<{
     splits: PaySplitItem[];
     toMember: RoomMember | undefined;
@@ -195,21 +201,85 @@ export function StatsView() {
     }
   }
 
+  const selectedGroupId =
+    selectedDetail?.kind === "category" ? selectedDetail.groupId : null;
   const selectedGroupStat = useMemo(
     () => categoryStats.find((c) => c.id === selectedGroupId) ?? null,
     [categoryStats, selectedGroupId],
   );
 
-  const selectedGroupExpenses = useMemo(() => {
-    if (!selectedGroupId) return [];
-    return activeExpenses
-      .filter((exp) => classifyExpenseGroup(exp) === selectedGroupId)
-      .sort((a, b) => {
-        const tA = new Date(a.spent_at || a.created_at).getTime();
-        const tB = new Date(b.spent_at || b.created_at).getTime();
-        return tB - tA;
-      });
-  }, [activeExpenses, selectedGroupId]);
+  const selectedDetailExpenses = useMemo(() => {
+    if (!selectedDetail) return [];
+    const filtered = activeExpenses.filter((expense) => {
+      switch (selectedDetail.kind) {
+        case "room-total":
+          return true;
+        case "my-share":
+          return expense.splits.some(
+            (split) => split.member_id === currentMember.id,
+          );
+        case "my-paid":
+          return expense.paid_by === currentMember.id;
+        case "category":
+          return classifyExpenseGroup(expense) === selectedDetail.groupId;
+        case "member-involved":
+          return (
+            expense.paid_by === selectedDetail.memberId ||
+            expense.splits.some(
+              (split) => split.member_id === selectedDetail.memberId,
+            )
+          );
+      }
+    });
+
+    return filtered.sort((a, b) => {
+      const tA = new Date(a.spent_at || a.created_at).getTime();
+      const tB = new Date(b.spent_at || b.created_at).getTime();
+      return tB - tA;
+    });
+  }, [activeExpenses, currentMember.id, selectedDetail]);
+
+  const selectedShareAmounts = useMemo(() => {
+    if (selectedDetail?.kind !== "my-share") return undefined;
+    return new Map(
+      selectedDetailExpenses.map((expense) => [
+        expense.id,
+        expense.splits
+          .filter((split) => split.member_id === currentMember.id)
+          .reduce((sum, split) => sum + split.amount, 0),
+      ]),
+    );
+  }, [selectedDetail, selectedDetailExpenses, currentMember.id]);
+
+  const selectedDetailTitle = useMemo(() => {
+    if (!selectedDetail || selectedDetail.kind === "category") return undefined;
+    switch (selectedDetail.kind) {
+      case "room-total":
+        return "Các khoản chi trong phòng";
+      case "my-share":
+        return "Phần chi tiêu của bạn";
+      case "my-paid":
+        return "Các khoản bạn đã ứng";
+      case "member-involved":
+        return `Khoản chi có ${memberMap.get(selectedDetail.memberId)?.display_name ?? "thành viên"}`;
+    }
+  }, [selectedDetail, memberMap]);
+
+  const selectedDetailAmount = useMemo(() => {
+    if (!selectedDetail) return undefined;
+    switch (selectedDetail.kind) {
+      case "room-total":
+        return totalRoomSpend;
+      case "my-share":
+        return myShare;
+      case "my-paid":
+        return myPaid;
+      case "member-involved":
+        return undefined;
+      case "category":
+        return undefined;
+    }
+  }, [selectedDetail, totalRoomSpend, myShare, myPaid]);
 
   return (
     <div className="space-y-3.5 px-4 pt-2 pb-4">
@@ -277,9 +347,14 @@ export function StatsView() {
                 <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
                   Tổng chi cả phòng
                 </p>
-                <p className="mt-1 text-3xl font-bold tracking-tight text-slate-900 tabular-nums">
+                <button
+                  type="button"
+                  onClick={() => setSelectedDetail({ kind: "room-total" })}
+                  aria-label="Xem danh sách các khoản chi trong phòng"
+                  className="mt-1 rounded-lg text-left text-3xl font-bold tracking-tight text-slate-900 tabular-nums transition-colors hover:text-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+                >
                   {formatVND(totalRoomSpend)}
-                </p>
+                </button>
               </div>
 
               {pctDelta !== null ? (
@@ -308,22 +383,32 @@ export function StatsView() {
             </div>
 
             <div className="mt-4 grid grid-cols-3 gap-2 border-t border-white/60 pt-3.5">
-              <div className="rounded-2xl bg-white/60 p-2.5">
+              <button
+                type="button"
+                onClick={() => setSelectedDetail({ kind: "my-share" })}
+                aria-label="Xem danh sách phần chi tiêu của bạn"
+                className="rounded-2xl bg-white/60 p-2.5 text-left transition-colors hover:bg-white/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+              >
                 <p className="text-[10px] font-semibold uppercase text-slate-400">
                   Phần của bạn
                 </p>
                 <p className="mt-0.5 text-sm font-bold text-slate-900 tabular-nums">
                   {formatVND(myShare)}
                 </p>
-              </div>
-              <div className="rounded-2xl bg-white/60 p-2.5">
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedDetail({ kind: "my-paid" })}
+                aria-label="Xem danh sách các khoản bạn đã ứng"
+                className="rounded-2xl bg-white/60 p-2.5 text-left transition-colors hover:bg-white/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+              >
                 <p className="text-[10px] font-semibold uppercase text-slate-400">
                   Bạn đã ứng
                 </p>
                 <p className="mt-0.5 text-sm font-bold text-emerald-600 tabular-nums">
                   {formatVND(myPaid)}
                 </p>
-              </div>
+              </button>
               <div className="rounded-2xl bg-white/60 p-2.5">
                 <p className="text-[10px] font-semibold uppercase text-slate-400">
                   TB / ngày
@@ -340,24 +425,55 @@ export function StatsView() {
 
           <CategoryBreakdownCard
             categories={categoryStats}
-            onSelectGroup={setSelectedGroupId}
+            onSelectGroup={(groupId) =>
+              setSelectedDetail({ kind: "category", groupId })
+            }
           />
 
           <MemberStatsCard
             rows={memberStats.rows}
             maxPaid={memberStats.maxPaid}
             currentMemberId={currentMember.id}
+            onSelectMember={(member) =>
+              setSelectedDetail({
+                kind: "member-involved",
+                memberId: member.id,
+              })
+            }
           />
         </>
       )}
 
       <CategoryDetailSheet
-        group={activeSelectedExpense || payContext ? null : selectedGroupStat}
-        expenses={selectedGroupExpenses}
+        group={
+          activeSelectedExpense ||
+          payContext ||
+          selectedDetail?.kind !== "category"
+            ? null
+            : selectedGroupStat
+        }
+        title={
+          activeSelectedExpense ||
+          payContext ||
+          selectedDetail?.kind === "category"
+            ? undefined
+            : selectedDetailTitle
+        }
+        summaryAmount={selectedDetailAmount}
+        summaryCaption={
+          selectedDetail?.kind === "member-involved"
+            ? "Tổng hóa đơn liên quan"
+            : undefined
+        }
+        amountByExpenseId={selectedShareAmounts}
+        amountCaption={
+          selectedDetail?.kind === "my-share" ? "Phần của bạn" : undefined
+        }
+        expenses={selectedDetailExpenses}
         members={members}
         currentMemberId={currentMember.id}
         monthLabel={activeMonthLabel}
-        onClose={() => setSelectedGroupId(null)}
+        onClose={() => setSelectedDetail(null)}
         onSelectExpense={openExpenseDetail}
       />
 
