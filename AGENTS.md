@@ -52,8 +52,8 @@ src/
   │   ├── banks.ts                      # VIETNAM_BANKS (MoMo 971025, ZaloPay 971101 + 17 ngân hàng), SENDER_BANK_APPS, isMoMoBin, isZaloPayBin, isWalletBin, resolveVietQrBin, getBankByBinOrCode
   │   ├── categories.ts                 # Single Source of Truth phân loại 4 nhóm chi tiêu: EXPENSE_GROUPS (food, supplies, utilities, other), QUICK_CATEGORY_CHIPS, getExpenseGroupById, classifyExpenseGroup
   │   ├── cookies.ts                    # LAST_ROOM_COOKIE_NAME ("sotro_last_room_id"), setLastRoomCookie, clearLastRoomCookie
-  │   ├── date.ts                       # Single Source of Truth múi giờ Việt Nam (UTC+7): getVietnamDateParts, getVietnamYearMonth, getCurrentVNMonthYear, formatVNTime, formatVNShortDateTime, formatVNDayHeader, groupItemsByVNDay, formatMonthLabelPadded, formatCycleStorageName, parseCycleYearMonth, compareYearMonth, isSameYearMonth, formatYearMonthKey, parseYearMonthKey
-  │   ├── expense-submit.ts             # Shared batch expense RPC submitter (`submitExpenseBatch`) với timeout 15s & Web Push gộp theo người nợ (dùng chung cho ExpenseSheet & Offline Draft sync)
+  │   ├── date.ts                       # Single Source of Truth múi giờ Việt Nam (UTC+7): getVietnamDateParts, getVietnamDateTimeOnDay, getVietnamYearMonth, getCurrentVNMonthYear, formatVNTime, formatVNShortDateTime, formatVNDayHeader, groupItemsByVNDay, formatMonthLabelPadded, formatCycleStorageName, parseCycleYearMonth, compareYearMonth, isSameYearMonth, formatYearMonthKey, parseYearMonthKey
+  │   ├── expense-submit.ts             # Shared batch expense RPC submitter (`submitExpenseBatch`) với timeout 15s, giữ `spentAt` & Web Push gộp theo người nợ (dùng chung cho ExpenseSheet & Offline Draft sync)
   │   ├── finance.ts                    # Single Source of Truth tính toán tài chính & chia tiền: splitAmountEqually, computeRoomBalances, getExpenseActionSummary, getExpensePersonalImpact, computeSettleOverview, groupUnpaidSplitsByReceiver, groupReceivablesByDebtor, computePairwiseNetDebts (giữ cả cặp hòa 0đ isTie khi 2 chiều > 0), shiftMonth, getMonthKey, computeMonthlyStats
   │   ├── format.ts                     # Single Source of Truth định dạng & tính biểu thức tiền tệ: formatVND, formatCompactVND, formatDotNumber, parseDigits, hasAmountExpression, evaluateAmountExpression, formatCalculatorExpression, appendCalculatorToken, appendCalculatorOperator, backspaceCalculatorExpression, normalizeVietnameseText, PAYMENT_METHOD_LABELS, formatPaymentMethod, formatMemberName
   │   ├── offline.ts                    # Network resilience helpers: `withRpcTimeout` (15.000ms), `RPC_TIMEOUT_MESSAGE`, Offline Read Cache (`room_cache_${roomId}` kèm `transfers`/`transfersByCycleId`), Offline Draft Store (`room_offline_drafts_${roomId}`) + `useOfflineDrafts` (`useSyncExternalStore`)
@@ -105,17 +105,19 @@ src/
   │       │   └── _components/
   │       │       ├── stats-view.tsx    # Thống kê đồng bộ theo kỳ + Hero Card + CategoryDetailSheet + ExpenseDetailModal (`isOnline`) + PaymentSheet
   │       │       ├── trend-chart-card.tsx       # Biểu đồ cột xu hướng 6 tháng
+  │       │       ├── daily-calendar-card.tsx    # Lịch tổng chi trong tháng, mở chi tiết chi tiêu theo ngày
   │       │       ├── category-breakdown-card.tsx # Phân bổ theo nhóm chi tiêu
   │       │       └── member-stats-card.tsx      # Đóng góp & tiêu dùng thành viên
   │       └── settings/
   │           └── page.tsx              # -> RoomSettingsView (src/components/room/settings/)
   └── components/
       ├── ui/
+      │   ├── date-picker.tsx             # Bộ chọn ngày dạng lịch tùy biến; chọn ngày quá khứ cho chi tiêu, chỉ ngày hiện tại/tương lai cho tạm vắng
       │   ├── daily-group-section.tsx   # Accordion nhóm theo ngày + thẻ .glass-card divide-y dùng chung (Sổ chợ & Đã xong)
       │   ├── load-more-button.tsx      # Nút phân trang "Xem thêm (còn X ...)" dùng chung
       │   ├── month-picker.tsx          # Component MonthPicker 1 chạm (active Sky-Ocean Blue, không cho nhập tay)
       │   └── search-filter-bar.tsx     # Thanh tìm kiếm .glass-input + dải chip lọc ngang Ocean Blue dùng chung
-      ├── bank-picker.tsx               # Sheet tìm & chọn ngân hàng / Ví MoMo / Ví ZaloPay
+      ├── bank-picker.tsx               # Nút chọn ngân hàng có viền `.glass-input` đồng bộ input + sheet tìm ngân hàng / Ví MoMo / Ví ZaloPay
       ├── music-provider.tsx            # Context trình phát nhạc nền 1 chạm từ /music/ambient.mp3 (HTMLAudioElement, fade-in 350ms -> 0.35 / fade-out 250ms, useSyncExternalStore + localStorage, iOS Safari gesture unlock, MediaSession, fallback an toàn khi thiếu file)
       ├── offline-banner.tsx            # Thanh báo mất mạng (`bg-amber-500/15`, `"Đang ngoại tuyến • Chỉ xem được dữ liệu gần nhất"`) & toast `"Đã kết nối lại mạng"` (2s) dưới RoomTopHeader
       ├── room-bottom-nav.tsx           # Bottom dock nổi bật: scrim gradient đáy màn hình + pill kính mờ đặc (.glass-dock) + Sky-Ocean Blue active pill
@@ -124,7 +126,7 @@ src/
       ├── room-top-header.tsx           # Header dùng chung cho cả 4 tab trong layout.tsx: bộ chuyển phòng + pill chuyển kỳ tháng (tự ẩn ở /settings) + nút bật/tắt nhạc nền 1 chạm (Volume2 / VolumeX)
       ├── expense/
       │   ├── amount-calculator-dock.tsx # Bàn phím máy tính dock đáy màn hình (5x4: 7-8-9 ÷ AC / 4-5-6 × Del / 1-2-3 − [=/OK] / 0-00 + [=/OK]) tự mở khi chạm ô Số tiền
-      │   ├── expense-sheet.tsx         # Sheet ghi 1 hoặc nhiều khoản chi (chống bấm đúp `submitInFlightRef`, 15s timeout qua `submitExpenseBatch`, nút `"Lưu nháp trên máy"` khi `!isOnline`, tách dòng Tên khoản chi + 4 Danh mục [mặc định Chi tiêu khác] + AmountCalculatorDock + +5k/+10k/+20k/+50k/+100k)
+      │   ├── expense-sheet.tsx         # Sheet thêm chi tiêu, tiêu đề và thẻ lịch nhỏ nằm ngang cùng hàng (mặc định hôm nay, cho phép ngày quá khứ, giữ ngày trong offline draft), chống bấm đúp, timeout 15s, máy tính & quick amounts
       │   └── expense-detail-modal.tsx  # Chi tiết khoản chi: Trả ngay lẻ / Duyệt / Hoàn tác, xóa cứng/mềm (tự khóa khi `!isOnline` kèm thông báo) + Nhật ký minh bạch
       ├── payment/
       │   ├── payment-sheet.tsx         # Hỗ trợ lẻ, gộp & trả bù trừ (`amountOverride`, `pairwiseSummary`, `onSubmitClaim`, `submitInFlightRef` lock + khóa xác nhận khi `!isOnline`); 4 tab Ngân hàng / MoMo / ZaloPay / Tiền mặt
@@ -134,10 +136,11 @@ src/
           ├── cycle-switcher-sheet.tsx  # Bottom Sheet (z-50) danh sách settlement_cycles (Sky-Ocean Blue kỳ đang chọn, badge "Hiện tại", chấm cam kỳ cũ còn nợ)
           ├── category-detail-sheet.tsx # Liquid Glass Bottom Sheet chi tiết từng khoản thuộc nhóm chi tiêu (dùng usePagination + LoadMoreButton + mở ExpenseDetailModal)
           └── settings/
-              ├── room-settings-view.tsx # Cài đặt phòng (tiêu đề gọn "Cài đặt phòng", khóa "Rời phòng này" khi `!isOnline`): mã mời, thành viên, hồ sơ nhận tiền, thông báo đẩy, "Rời phòng này" & "Đăng xuất"
+              ├── room-settings-view.tsx # Cài đặt phòng (tiêu đề gọn "Cài đặt phòng", khóa "Rời phòng này" khi `!isOnline`): mã mời, thành viên, hồ sơ nhận tiền, tạm vắng, thông báo đẩy, "Rời phòng này" & "Đăng xuất"
               ├── room-invite-card.tsx   # Đổi tên phòng (`renameInFlightRef` + timeout 15s + khóa khi `!isOnline`) & chia sẻ mã mời
               ├── room-members-card.tsx
-              ├── profile-settings-form.tsx # Cập nhật hồ sơ & STK (`inFlightRef` + timeout 15s + khóa khi `!isOnline`)
+              ├── profile-settings-form.tsx # Hồ sơ cá nhân thu gọn/mở rộng; chỉ hiện nút lưu khi tên/ngân hàng/STK có thay đổi chuẩn hóa (`inFlightRef` + timeout 15s)
+              ├── away-mode-card.tsx # Thẻ tạm vắng riêng, lưu bật/tắt và ngày dự kiến quay lại độc lập
               ├── push-settings-card.tsx # Bật/tắt & test Web Push (khóa khi `!isOnline`)
               └── leave-room-modal.tsx   # Rời phòng (`inFlightRef` + timeout 15s + khóa khi `!isOnline`)
 ```
@@ -161,6 +164,7 @@ src/
 3. **Số tiền, Căn thẳng cột & Bảng màu Sky + Slate:**
    - Tiền dương / sắp thu (`+`): `text-teal-600 font-bold tabular-nums`; tiền nợ / cần trả: `text-rose-600 font-bold tabular-nums`; tổng khoản chi: `text-slate-900 font-bold tabular-nums`.
    - Trong `ExpenseDetailModal`: cột bên phải cố định chiều rộng (`w-17 flex items-center justify-end gap-1.5`) giúp toàn bộ số tiền thẳng hàng.
+   - Các nút bật/tắt trong cài đặt dùng `button` với `role="switch"`, cùng kích thước và trạng thái; bộ chọn ngày dùng `DatePicker` dạng lịch riêng thay cho input ngày native; thẻ lịch chi tiêu nhỏ gọn và căn giữa để tránh tràn trên iOS Safari.
 
 ---
 
@@ -185,7 +189,7 @@ src/
    - **Network Status Guard:** `useNetworkStatus` theo dõi `navigator.onLine` + sự kiện `online` / `offline`, tự động gọi `refreshRoomData()` khi chuyển từ `offline` → `online`, hiện `<OfflineBanner />` (`"Đang ngoại tuyến • Chỉ xem được dữ liệu gần nhất"`) và toast `"Đã kết nối lại mạng"` (`2s`). Toàn bộ nút ghi/xác nhận/hoàn tác/xóa/rời phòng đều `disabled` khi `!isOnline`.
    - **Double-Submit Lock & Timeout 15 giây:** Mọi form/action gọi RPC (`RoomDataProvider`, `ExpenseSheet`, `PaymentSheet`, `SettleView`, `useExpenseDetail`, `ProfileSettingsForm`, `LeaveRoomModal`, `RoomInviteCard`) khóa đồng bộ ngay đầu hàm bằng `useRef(false)` trước `setState` và bọc RPC trong `withRpcTimeout(..., 15_000)`. Nếu quá 15s, tự nhả loading, báo `"Mạng yếu hoặc phản hồi chậm. Vui lòng kiểm tra lại Sổ chợ trước khi thử lại để tránh ghi trùng."` và gọi `refreshRoomData()` đối chiếu dữ liệu thật trên server.
    - **Offline Read Cache (`room_cache_${roomId}`):** Mỗi lần tải/đồng bộ thành công trong `RoomDataProvider`, lưu bản sao đọc nhanh (`room`, `members`, `cycles`, `expenses`, `expensesByCycleId`, `transfers`, `transfersByCycleId`) vào `localStorage` để mở xem bình thường khi mất mạng hoặc fetch lỗi.
-   - **Offline Draft Queue (`room_offline_drafts_${roomId}`):** Khi `!isOnline` trong `ExpenseSheet`, nút chính đổi sang `"Lưu nháp trên máy"`. Khi có mạng lại, `RoomDashboard` hiển thị thẻ nhắc `"Bạn có X khoản nháp chưa gửi • Gửi ngay"` (dùng chung `submitExpenseBatch` với timeout 15s) và chỉ xóa nháp sau khi gửi thành công.
+   - **Offline Draft Queue (`room_offline_drafts_${roomId}`):** Khi `!isOnline` trong `ExpenseSheet`, nút chính đổi sang `"Lưu nháp trên máy"`. Khi có mạng lại, `RoomDashboard` lưu cả ngày chi `spentAt` (kể cả ngày quá khứ) trong draft rồi hiển thị thẻ nhắc `"Bạn có X khoản nháp chưa gửi • Gửi ngay"` (dùng chung `submitExpenseBatch` với timeout 15s) và chỉ xóa nháp sau khi gửi thành công.
    - **Service Worker (`public/sw.js`):** Giữ nguyên Web Push (`push` + `notificationclick`), đồng thời cache app shell/icons/manifest (`sotro-shell-v1`, Cache-first cho static assets và Network-first có fallback cho navigation) để mở PWA từ màn hình chính lúc sóng yếu không bị màn hình trắng.
 4. **Trình phát nhạc nền 1 chạm (`src/components/music-provider.tsx`, `src/components/room-top-header.tsx`, `public/music/`):**
    - Phát trực tiếp qua `HTMLAudioElement` trỏ tới `/music/ambient.mp3` (`loop = true`, `preload = 'auto'`), bọc trong `src/app/room/[roomId]/layout.tsx` để giữ nhạc liên tục qua cả 4 tab.

@@ -37,7 +37,7 @@ export function BankPicker({ value, onChange, id }: BankPickerProps) {
           setQuery("");
           setOpen(true);
         }}
-        className="flex w-full items-center justify-between rounded-xl border border-white/80 bg-white/75 py-2.5 pl-3 pr-3 text-left text-sm text-slate-900 shadow-2xs backdrop-blur-md transition-all duration-200 hover:bg-white focus:border-[#007AFF] focus:outline-none focus:ring-2 focus:ring-sky-500/20 active:scale-[0.99]"
+        className="glass-input flex w-full items-center justify-between rounded-xl py-2.5 pl-3 pr-3 text-left text-sm text-slate-900 transition-all duration-200 hover:bg-white focus:border-[#007AFF] focus:outline-none focus:ring-2 focus:ring-sky-500/20 active:scale-[0.99]"
       >
         <span className="flex min-w-0 items-center gap-2.5">
           <Landmark className="h-4 w-4 shrink-0 text-slate-600" />

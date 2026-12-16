@@ -85,6 +85,7 @@ export function RoomDashboard() {
   } = useRoomData();
 
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [sheetSpentDate, setSheetSpentDate] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [categoryFilter, setCategoryFilter] = useState<"all" | ExpenseGroupId>(
     "all",
@@ -131,6 +132,14 @@ export function RoomDashboard() {
         parseCycleYearMonth(openCycle.name, openCycle.created_at),
       )
     : selectedCycleLabel;
+
+  function openExpenseSheet() {
+    const today = getVietnamDateParts();
+    setSheetSpentDate(
+      `${today.year}-${String(today.month).padStart(2, "0")}-${String(today.day).padStart(2, "0")}`,
+    );
+    setSheetOpen(true);
+  }
 
   const showPushPrompt =
     isClient &&
@@ -261,6 +270,7 @@ export function RoomDashboard() {
           currentMemberName: currentMember.display_name,
           payerName,
           items: draft.items,
+          spentAt: draft.spentAt,
           selectedIds: draft.selectedIds,
           splitMode: draft.splitMode,
           customAmounts: draft.customAmounts,
@@ -634,7 +644,7 @@ export function RoomDashboard() {
       <div className="pointer-events-none fixed bottom-[calc(max(0.75rem,env(safe-area-inset-bottom))+5rem)] left-1/2 z-40 flex w-full max-w-md -translate-x-1/2 justify-end px-4">
         <button
           type="button"
-          onClick={() => setSheetOpen(true)}
+          onClick={openExpenseSheet}
           className="pointer-events-auto flex items-center gap-2 rounded-full bg-linear-to-r from-sky-500 via-blue-600 to-blue-700 px-4 py-3 text-sm font-semibold text-white shadow-lg shadow-blue-600/30 ring-1 ring-inset ring-white/25 transition-all duration-200 hover:brightness-105 active:scale-[0.98]"
         >
           <Plus className="h-5 w-5 stroke-[2.5]" />
@@ -642,7 +652,11 @@ export function RoomDashboard() {
         </button>
       </div>
 
-      <ExpenseSheet open={sheetOpen} onClose={() => setSheetOpen(false)} />
+      <ExpenseSheet
+        open={sheetOpen}
+        initialSpentDate={sheetSpentDate}
+        onClose={() => setSheetOpen(false)}
+      />
 
       <ExpenseDetailModal
         expense={activeSelectedExpense}

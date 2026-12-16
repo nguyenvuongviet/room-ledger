@@ -41,6 +41,52 @@ export function getVietnamDateParts(date: Date = new Date()): VietnamDateParts {
   };
 }
 
+/**
+ * Builds a timestamp on a chosen Vietnam calendar day while preserving the
+ * current Vietnam time. A date-only choice therefore sorts and displays on
+ * the selected day instead of shifting across UTC boundaries.
+ */
+export function getVietnamDateTimeOnDay(
+  dayKey: string,
+  now: Date = new Date(),
+): string | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dayKey);
+  if (!match) return null;
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const leapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const monthLengths = [
+    31,
+    leapYear ? 29 : 28,
+    31,
+    30,
+    31,
+    30,
+    31,
+    31,
+    30,
+    31,
+    30,
+    31,
+  ];
+  if (month < 1 || month > 12 || day < 1 || day > monthLengths[month - 1]) {
+    return null;
+  }
+
+  const currentVietnamTime = new Date(now.getTime() + VN_OFFSET_MS);
+  const hours = String(currentVietnamTime.getUTCHours()).padStart(2, "0");
+  const minutes = String(currentVietnamTime.getUTCMinutes()).padStart(2, "0");
+  const seconds = String(currentVietnamTime.getUTCSeconds()).padStart(2, "0");
+  const milliseconds = String(currentVietnamTime.getUTCMilliseconds()).padStart(
+    3,
+    "0",
+  );
+
+  return `${dayKey}T${hours}:${minutes}:${seconds}.${milliseconds}+07:00`;
+}
+
 export function getVietnamYearMonth(date: Date = new Date()): YearMonth {
   const { year, month } = getVietnamDateParts(date);
   return { year, month };

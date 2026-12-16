@@ -39,16 +39,18 @@ export function PushSettingsCard() {
           type="button"
           role="switch"
           aria-checked={pushEnabled}
-          disabled={pushLoading || !pushSupported || iosNeedsInstall || !isOnline}
-          onClick={togglePush}
-          className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
-            pushEnabled ? "bg-[#007AFF]" : "bg-slate-300"
-          }`}
+          aria-label="Bật thông báo trực tiếp"
+          disabled={
+            pushLoading || !pushSupported || iosNeedsInstall || !isOnline
+          }
+          onClick={() => void togglePush()}
+          className="inline-flex h-11 w-12 shrink-0 items-center justify-center rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:cursor-not-allowed"
         >
           <span
-            className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition-transform ${
-              pushEnabled ? "translate-x-5" : "translate-x-0.5"
-            }`}
+            aria-hidden="true"
+            className={`relative block h-7 w-12 rounded-full transition-colors after:absolute after:left-1 after:top-1 after:h-5 after:w-5 after:rounded-full after:bg-white after:shadow-sm after:transition-transform after:duration-200 ${
+              pushEnabled ? "bg-blue-500 after:translate-x-5" : "bg-slate-300"
+            } ${pushLoading || !pushSupported || iosNeedsInstall || !isOnline ? "opacity-60" : ""}`}
           />
         </button>
       </div>

@@ -339,6 +339,7 @@ export async function createExpenseWithSplits(
     totalAmount: number;
     splits: Array<{ member_id: string; amount: number }>;
     category?: ExpenseGroupId;
+    spentAt?: string;
   },
 ): Promise<{ error: string | null }> {
   const { error } = await supabase.rpc("create_expense_with_splits", {
@@ -348,7 +349,7 @@ export async function createExpenseWithSplits(
     p_total_amount: params.totalAmount,
     p_splits: params.splits,
     p_receipt_url: params.category ? `category:${params.category}` : null,
-    p_spent_at: new Date().toISOString(),
+    p_spent_at: params.spentAt ?? null,
   });
   return { error: error ? error.message || "Không thể lưu khoản chi." : null };
 }

@@ -8,6 +8,8 @@ import { useExpenseDetail, useIsClient } from "@/hooks";
 import { classifyExpenseGroup } from "@/lib/categories";
 import {
   formatMonthLabelPadded,
+  formatVNDayHeader,
+  getVietnamDateKey,
   getVietnamDateParts,
   isSameYearMonth,
   parseCycleYearMonth,
@@ -24,11 +26,13 @@ import { Calendar, Plus, TrendingDown, TrendingUp } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { CategoryBreakdownCard } from "./category-breakdown-card";
+import { DailyCalendarCard } from "./daily-calendar-card";
 import { MemberStatsCard } from "./member-stats-card";
 import { TrendChartCard, type TrendBarItem } from "./trend-chart-card";
 
 type StatsDetailSelection =
   | { kind: "room-total" }
+  | { kind: "day"; dayKey: string }
   | { kind: "my-share" }
   | { kind: "my-paid" }
   | { kind: "category"; groupId: ExpenseGroupId }
@@ -214,6 +218,11 @@ export function StatsView() {
       switch (selectedDetail.kind) {
         case "room-total":
           return true;
+        case "day":
+          return (
+            getVietnamDateKey(expense.spent_at || expense.created_at) ===
+            selectedDetail.dayKey
+          );
         case "my-share":
           return expense.splits.some(
             (split) => split.member_id === currentMember.id,
@@ -256,6 +265,8 @@ export function StatsView() {
     switch (selectedDetail.kind) {
       case "room-total":
         return "Các khoản chi trong phòng";
+      case "day":
+        return `Khoản chi ${formatVNDayHeader(selectedDetail.dayKey).label}`;
       case "my-share":
         return "Phần chi tiêu của bạn";
       case "my-paid":
@@ -270,6 +281,11 @@ export function StatsView() {
     switch (selectedDetail.kind) {
       case "room-total":
         return totalRoomSpend;
+      case "day":
+        return selectedDetailExpenses.reduce(
+          (total, expense) => total + expense.total_amount,
+          0,
+        );
       case "my-share":
         return myShare;
       case "my-paid":
@@ -279,7 +295,7 @@ export function StatsView() {
       case "category":
         return undefined;
     }
-  }, [selectedDetail, totalRoomSpend, myShare, myPaid]);
+  }, [selectedDetail, totalRoomSpend, myShare, myPaid, selectedDetailExpenses]);
 
   return (
     <div className="space-y-3.5 px-4 pt-2 pb-4">
@@ -423,6 +439,12 @@ export function StatsView() {
             </div>
           </section>
 
+          <DailyCalendarCard
+            month={activeYM}
+            expenses={activeExpenses}
+            onSelectDay={(dayKey) => setSelectedDetail({ kind: "day", dayKey })}
+          />
+
           <CategoryBreakdownCard
             categories={categoryStats}
             onSelectGroup={(groupId) =>
@@ -463,7 +485,9 @@ export function StatsView() {
         summaryCaption={
           selectedDetail?.kind === "member-involved"
             ? "Tổng hóa đơn liên quan"
-            : undefined
+            : selectedDetail?.kind === "day"
+              ? "Tổng trong ngày"
+              : undefined
         }
         amountByExpenseId={selectedShareAmounts}
         amountCaption={

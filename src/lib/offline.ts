@@ -160,6 +160,7 @@ export interface OfflineExpenseDraft {
   id: string;
   roomId: string;
   createdAt: string;
+  spentAt?: string;
   paidBy: string;
   splitMode: "equal" | "custom";
   selectedIds: string[];

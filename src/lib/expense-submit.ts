@@ -26,6 +26,7 @@ export interface SubmitExpenseBatchParams {
   currentMemberName: string;
   payerName: string;
   items: ExpenseBatchInputItem[];
+  spentAt?: string;
   selectedIds: string[];
   splitMode: "equal" | "custom";
   customAmounts: Record<string, number>;
@@ -50,6 +51,7 @@ export async function submitExpenseBatch({
   currentMemberName,
   payerName,
   items,
+  spentAt,
   selectedIds,
   splitMode,
   customAmounts,
@@ -89,6 +91,7 @@ export async function submitExpenseBatch({
             totalAmount: Math.round(item.amount),
             splits: pSplits,
             category: item.groupId,
+            spentAt,
           });
 
           if (rpcError) {

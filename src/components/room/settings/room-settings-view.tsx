@@ -1,6 +1,7 @@
 "use client";
 
 import { useRoomData } from "@/components/room-data-provider";
+import { AwayModeCard } from "@/components/room/settings/away-mode-card";
 import { LeaveRoomModal } from "@/components/room/settings/leave-room-modal";
 import { ProfileSettingsForm } from "@/components/room/settings/profile-settings-form";
 import { PushSettingsCard } from "@/components/room/settings/push-settings-card";
@@ -36,6 +37,8 @@ export function RoomSettingsView() {
       <RoomMembersCard />
 
       <ProfileSettingsForm />
+
+      <AwayModeCard />
 
       <PushSettingsCard />
 

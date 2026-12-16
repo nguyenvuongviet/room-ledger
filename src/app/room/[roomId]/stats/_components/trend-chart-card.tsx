@@ -27,11 +27,10 @@ export function TrendChartCard({
 }: TrendChartCardProps) {
   return (
     <section className="glass-card p-4">
-      <div className="mb-3 flex items-center justify-between">
+      <div className="mb-3">
         <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
           Xu hướng 6 tháng gần nhất
         </h2>
-        <span className="text-[11px] text-slate-400">Chạm cột để xem</span>
       </div>
 
       <div className="grid grid-cols-6 items-end gap-2 pt-2">

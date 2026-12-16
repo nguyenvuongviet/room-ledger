@@ -2,12 +2,17 @@
 
 import { AmountCalculatorDock } from "@/components/expense/amount-calculator-dock";
 import { useRoomData } from "@/components/room-data-provider";
+import { DatePicker } from "@/components/ui/date-picker";
 import {
   classifyExpenseGroup,
   EXPENSE_GROUPS,
   getExpenseGroupById,
 } from "@/lib/categories";
-import { formatMonthLabelPadded, parseCycleYearMonth } from "@/lib/date";
+import {
+  formatMonthLabelPadded,
+  getVietnamDateTimeOnDay,
+  parseCycleYearMonth,
+} from "@/lib/date";
 import { submitExpenseBatch } from "@/lib/expense-submit";
 import { splitAmountEqually } from "@/lib/finance";
 import {
@@ -42,6 +47,7 @@ import {
 
 interface ExpenseSheetProps {
   open: boolean;
+  initialSpentDate: string;
   onClose: () => void;
 }
 
@@ -73,12 +79,27 @@ function resolveAmountNumber(raw: string): number {
   return parseDigits(raw);
 }
 
-export function ExpenseSheet({ open, onClose }: ExpenseSheetProps) {
+export function ExpenseSheet({
+  open,
+  initialSpentDate,
+  onClose,
+}: ExpenseSheetProps) {
   if (!open) return null;
-  return <ExpenseSheetContent onClose={onClose} />;
+  return (
+    <ExpenseSheetContent
+      initialSpentDate={initialSpentDate}
+      onClose={onClose}
+    />
+  );
 }
 
-function ExpenseSheetContent({ onClose }: { onClose: () => void }) {
+function ExpenseSheetContent({
+  initialSpentDate,
+  onClose,
+}: {
+  initialSpentDate: string;
+  onClose: () => void;
+}) {
   const {
     room,
     activeMembers,
@@ -125,6 +146,7 @@ function ExpenseSheetContent({ onClose }: { onClose: () => void }) {
       : activeMembers.map((m) => m.id);
   });
   const [splitMode, setSplitMode] = useState<SplitMode>("equal");
+  const [spentDate, setSpentDate] = useState(initialSpentDate);
   const [customAmounts, setCustomAmounts] = useState<Record<string, number>>(
     {},
   );
@@ -355,10 +377,12 @@ function ExpenseSheetContent({ onClose }: { onClose: () => void }) {
     e.preventDefault();
     if (submitInFlightRef.current || !canSubmit) return;
     submitInFlightRef.current = true;
+    const spentAt = getVietnamDateTimeOnDay(spentDate) ?? undefined;
 
     if (!isOnline) {
       addOfflineExpenseDraft({
         roomId,
+        spentAt,
         paidBy,
         splitMode: effectiveSplitMode,
         selectedIds: [...selectedIds],
@@ -389,6 +413,7 @@ function ExpenseSheetContent({ onClose }: { onClose: () => void }) {
         currentMemberId,
         currentMemberName: currentMember.display_name,
         payerName,
+        spentAt,
         items: validItems.map((item) => ({
           title: item.cleanTitle,
           amount: Math.round(item.amount),
@@ -458,9 +483,21 @@ function ExpenseSheetContent({ onClose }: { onClose: () => void }) {
           </button>
         </div>
 
-        <h2 className="mb-4 text-center text-base font-bold text-slate-900">
-          Ghi khoản chi mới
-        </h2>
+        <div className="mb-4 flex items-center justify-between gap-3">
+          <h2 className="min-w-0 flex-1 truncate text-base font-bold text-slate-900">
+            Khoản chi mới
+          </h2>
+          <DatePicker
+            compact
+            allowPastDates
+            value={spentDate}
+            todayKey={initialSpentDate}
+            placeholder="Chọn ngày"
+            dialogTitle="Chọn ngày chi tiêu"
+            dialogDescription="Ngày bạn đã phát sinh khoản chi này."
+            onChange={setSpentDate}
+          />
+        </div>
 
         {isViewingPastCycle && openCycle && (
           <div className="mb-4 flex items-center justify-between gap-2.5 rounded-2xl border border-amber-200/80 bg-amber-50/85 px-3.5 py-2.5 text-xs text-amber-900">
